@@ -222,6 +222,11 @@ function updateTier() {
     return;
   }
   const zoom = Math.round(map.getZoom());
+  if (currentMode() !== 'xyz' || !ratioSuffix()) {
+    // Only @2x tiles are cached (renderer/cache.py).
+    tierBox.textContent = t('tier_uncached', { zoom });
+    return;
+  }
   tierBox.textContent = t(zoom <= grid.precache_depth ? 'tier_precache' : 'tier_on_demand', { zoom });
 }
 

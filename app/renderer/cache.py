@@ -1,9 +1,11 @@
 """Tile cache: two filesystem tiers, keyed `theme/set/format/z/x/y`.
 
-Every TileMatrixSet caches separately. Every served grid is pre-cached
-to its own depth (`precache: {GoogleMapsCompatible: 12,
-DE_EPSG_25832_ADV: 8}`), so the cutoff is per set, not a constant: a UTM level 9 tile is on-demand
-while a Web Mercator z9 tile is pre-cached.
+Only 2x tiles are cached: clients ask for `@2x`, so a 1x tile -- on any
+grid, the UTM ones included -- is rendered on every request and never stored.
+
+Every TileMatrixSet caches separately, each pre-cached to its own depth
+(`precache: {GoogleMapsCompatible: 12}`), so the cutoff is per set, not a
+constant.
 
 From a set's `nocache_from` level on, nothing is cached at all. A tile that
 deep renders no slower than a z16 one, but two requests rarely ask for the
@@ -223,15 +225,17 @@ class TileCacheFacade:
         """
         return self.depths.get(tile_matrix_set, self.default_depth)
 
-    def tier_for(self, tile_matrix_set: str, z: int) -> TileCache:
+    def tier_for(self, tile_matrix_set: str, z: int, scale: int = 1) -> TileCache:
+        if scale == 1:
+            # Clients ask for @2x; a 1x tile is rendered but never stored.
+            return self.uncached
         if z <= self.depth_for(tile_matrix_set):
             return self.precache
         if z >= self.nocache_from.get(tile_matrix_set, z + 1):
             return self.uncached
         return self.ondemand
 
-    # `scale` names the key's tree; the tier still goes by the grid, so a 2x
-    # tile above the pre-cache depth is pre-cached and refreshed with its 1x twin.
+    # `scale` names the key's tree and, at 1x, sends the tile to no tier at all.
     def get(self, theme: str, tile_matrix_set: str, fmt: str, z: int, x: int, y: int,
             scale: int = 1):
         try:
@@ -241,7 +245,7 @@ class TileCacheFacade:
             # under a key that cannot be built, and the routes look the
             # cache up before they validate anything.
             return None
-        return self.tier_for(tile_matrix_set, z).get(key)
+        return self.tier_for(tile_matrix_set, z, scale).get(key)
 
     def set(self, theme: str, tile_matrix_set: str, fmt: str, z: int, x: int, y: int,
             data: bytes, scale: int = 1) -> None:
@@ -251,7 +255,7 @@ class TileCacheFacade:
             log.warning('refusing to cache an unaddressable tile: %s/%s/%s/%s/%s/%s',
                         theme, tile_matrix_set, fmt, z, x, y)
             return
-        self.tier_for(tile_matrix_set, z).set(key, data)
+        self.tier_for(tile_matrix_set, z, scale).set(key, data)
 
     def clear_theme(self, theme: str) -> None:
         self.precache.clear_theme(theme)

@@ -368,10 +368,10 @@ def test_a_real_tile_renders_and_caches(tmp_path):
     tiers = TileCacheFacade(FilesystemCache(tmp_path / 'precache'),
                             FilesystemCache(tmp_path / 'ondemand'),
                             {'GoogleMapsCompatible': 12})
-    tiers.set(theme, 'GoogleMapsCompatible', 'png', 13, 4321, 2859, data)
+    tiers.set(theme, 'GoogleMapsCompatible', 'png', 13, 4321, 2859, data, scale=2)
     # z13 is above the pre-cache depth, so it belongs to the on-demand tier.
-    assert tiers.ondemand.get(f'{theme}/GoogleMapsCompatible/png/13/4321/2859') == data
-    assert tiers.get(theme, 'GoogleMapsCompatible', 'png', 13, 4321, 2859) == data
+    assert tiers.ondemand.get(f'{theme}/GoogleMapsCompatible_2x/png/13/4321/2859') == data
+    assert tiers.get(theme, 'GoogleMapsCompatible', 'png', 13, 4321, 2859, scale=2) == data
 
 
 @pytest.mark.skipif(not compiled(), reason='run tools/manage.py compile-styles li first')

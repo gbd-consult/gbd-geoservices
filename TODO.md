@@ -6,7 +6,7 @@ Each section is sorted by importance, most important first. Items are numbered a
 
 ## Verification
 
-1. **Measurements not taken on `de`:** the point mode's places lookup (12-15 ms for the two point queries on `de_sh`), the `order` step's cost, the import's `icons` step (as a first-start update it ran past the healthcheck's 300 s grace period before it lost its join), and the `places` step (90.7 s at import against 55-63 s re-run on `de_sh`, unexplained). The constant-view fix for "berlin" over all of Germany was checked with `EXPLAIN` only, not `EXPLAIN ANALYZE`. Not checked on real data: that Kölner Straße in Düsseldorf-Oberbilk (~51.209-51.217 N), whose carriageways share end nodes with a crossing way of its name, is found by name and by a click (the street merge, `test_streets.py`; on `de_sh` 9 merged streets with a carriageway were classed `cls_road_path` before it).
+1. **Measurements not taken on `de`:** the pre-cache's time (Web Mercator `@2x` only), the point mode's places lookup (12-15 ms for the two point queries on `de_sh`), the `order` step's cost, the import's `icons` step (as a first-start update it ran past the healthcheck's 300 s grace period before it lost its join), and the `places` step (90.7 s at import against 55-63 s re-run on `de_sh`, unexplained). The constant-view fix for "berlin" over all of Germany was checked with `EXPLAIN` only, not `EXPLAIN ANALYZE`. Not checked on real data: that Kölner Straße in Düsseldorf-Oberbilk (~51.209-51.217 N), whose carriageways share end nodes with a crossing way of its name, is found by name and by a click (the street merge, `test_streets.py`; on `de_sh` 9 merged streets with a carriageway were classed `cls_road_path` before it).
 
 ## Rendering
 

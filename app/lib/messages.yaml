@@ -352,6 +352,9 @@ devtools.js.tier_precache:
 devtools.js.tier_on_demand:
   de: 'Stufe {zoom}: bei Bedarf gerendert, dann gecacht'
   en: 'level {zoom}: rendered on demand, then cached'
+devtools.js.tier_uncached:
+  de: 'Stufe {zoom}: 1x, bei jeder Anfrage gerendert, nie gecacht'
+  en: 'level {zoom}: 1x, rendered on every request, never cached'
 devtools.js.themes_error:
   de: 'Kartenstile: {message}'
   en: 'themes: {message}'

@@ -108,12 +108,12 @@ def test_a_small_area_is_a_small_plan(web):
 
 def test_every_planned_tile_is_rendered_and_stored(web, tiers):
     registry = FakeRegistry()
-    result = precache.seed(registry, tiers, web, 'default', EXTENT, 8, workers=2)
+    result = precache.seed(registry, tiers, web, 'default', EXTENT, 8, workers=2, scale=2)
 
     assert result.rendered == result.tiles > 0
     assert result.failed == 0
     level, col, row = next(iter(precache.plan(web, EXTENT, 8)))
-    assert tiers.get('default', web.identifier, 'png', level, col, row) is not None
+    assert tiers.get('default', web.identifier, 'png', level, col, row, scale=2) is not None
 
 
 def test_a_second_run_renders_nothing(web, tiers):
@@ -122,9 +122,9 @@ def test_a_second_run_renders_nothing(web, tiers):
     A full pre-cache of a real area is minutes of work; redoing it because
     the process was restarted is the difference between usable and not.
     """
-    first = precache.seed(FakeRegistry(), tiers, web, 'default', EXTENT, 8, workers=2)
+    first = precache.seed(FakeRegistry(), tiers, web, 'default', EXTENT, 8, workers=2, scale=2)
     registry = FakeRegistry()
-    second = precache.seed(registry, tiers, web, 'default', EXTENT, 8, workers=2)
+    second = precache.seed(registry, tiers, web, 'default', EXTENT, 8, workers=2, scale=2)
 
     assert second.cached == first.rendered
     assert second.rendered == 0
@@ -132,16 +132,16 @@ def test_a_second_run_renders_nothing(web, tiers):
 
 
 def test_force_re_renders_everything(web, tiers):
-    precache.seed(FakeRegistry(), tiers, web, 'default', EXTENT, 8, workers=2)
+    precache.seed(FakeRegistry(), tiers, web, 'default', EXTENT, 8, workers=2, scale=2)
     result = precache.seed(FakeRegistry(), tiers, web, 'default', EXTENT, 8,
-                           workers=2, force=True)
+                           workers=2, force=True, scale=2)
     assert result.cached == 0 and result.rendered == result.tiles
 
 
 def test_one_bad_tile_does_not_abort_the_run(web, tiers):
     # A single failing tile in a run of thousands must not lose the rest.
     registry = FakeRegistry(fail={2})
-    result = precache.seed(registry, tiers, web, 'default', EXTENT, 8, workers=1)
+    result = precache.seed(registry, tiers, web, 'default', EXTENT, 8, workers=1, scale=2)
     assert result.failed == 1
     assert result.rendered == result.tiles - 1
 
@@ -150,52 +150,52 @@ def test_the_render_names_the_sets_compiled_xml(web, tiers):
     """A theme is compiled once per grid, so the render has to say which
     one it wants -- the CRS alone does not pick a file."""
     registry = FakeRegistry()
-    precache.seed(registry, tiers, web, 'default', EXTENT, 2, workers=1)
+    precache.seed(registry, tiers, web, 'default', EXTENT, 2, workers=1, scale=2)
     assert {ms for *_, ms in registry.calls} == {web.identifier}
 
 
 def test_the_tile_is_rendered_in_the_sets_own_crs(web, tiers):
     registry = FakeRegistry()
-    precache.seed(registry, tiers, web, 'default', EXTENT, 2, workers=1)
+    precache.seed(registry, tiers, web, 'default', EXTENT, 2, workers=1, scale=2)
     assert {crs for _, _, _, crs, _ in registry.calls} == {'epsg:3857'}
 
 
 def test_the_bbox_handed_to_the_renderer_is_the_tiles_own(web, tiers):
     registry = FakeRegistry()
-    precache.seed(registry, tiers, web, 'default', EXTENT, 1, workers=1)
+    precache.seed(registry, tiers, web, 'default', EXTENT, 1, workers=1, scale=2)
     planned = {web.bbox(level, col, row)
                for level, col, row in precache.plan(web, EXTENT, 1)}
     assert {bbox for _, bbox, _, _, _ in registry.calls} == planned
 
 
 def test_tiles_land_in_the_precache_tier_not_on_demand(web, tiers):
-    precache.seed(FakeRegistry(), tiers, web, 'default', EXTENT, 8, workers=1)
+    precache.seed(FakeRegistry(), tiers, web, 'default', EXTENT, 8, workers=1, scale=2)
     level, col, row = next(iter(precache.plan(web, EXTENT, 8)))
-    key = f'default/{web.identifier}/png/{level}/{col}/{row}'
+    key = f'default/{web.identifier}_2x/png/{level}/{col}/{row}'
     assert tiers.precache.get(key) is not None
     assert tiers.ondemand.get(key) is None
 
 
-def test_web_mercator_is_seeded_at_every_ratio_and_utm_at_one(web):
-    """`/xyz` serves 2x and is the Web Mercator grid; seeding 2x elsewhere
-    would be tiles no route ever reads."""
+def test_only_web_mercator_is_seeded_and_only_at_2x(web):
+    """Only 2x tiles are cached, and only `/xyz` -- the Web Mercator grid --
+    serves 2x: a 1x seed, or any seed of a UTM grid, is tiles no request
+    ever reads from the cache."""
     utm = matrix.load(['DE_EPSG_25832_ADV'], GRIDS)['DE_EPSG_25832_ADV']
-    assert precache.scales_for(web) == (1, 2)
-    assert precache.scales_for(utm) == (1,)
+    assert precache.scales_for(web) == (2,)
+    assert precache.scales_for(utm) == ()
 
 
 def test_a_2x_seed_renders_at_2x_and_stores_apart(web, tiers):
     registry = FakeRegistry()
-    precache.seed(registry, tiers, web, 'default', EXTENT, 2)
     result = precache.seed(registry, tiers, web, 'default', EXTENT, 2, scale=2)
     assert registry.scale == 2
-    # Not found as cached under its 1x twin's key.
     assert result.rendered == result.tiles
     assert tiers.precache.get('default/GoogleMapsCompatible_2x/png/0/0/0')
+    assert tiers.precache.get('default/GoogleMapsCompatible/png/0/0/0') is None
 
 
 def test_per_level_counts_are_reported(web, tiers):
-    result = precache.seed(FakeRegistry(), tiers, web, 'default', EXTENT, 4, workers=1)
+    result = precache.seed(FakeRegistry(), tiers, web, 'default', EXTENT, 4, workers=1, scale=2)
     assert set(result.per_level) == {0, 1, 2, 3, 4}
     assert sum(result.per_level.values()) == result.rendered
 
