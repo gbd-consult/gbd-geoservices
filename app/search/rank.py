@@ -55,6 +55,7 @@ class Weights:
     similarity: float
     word_similarity: float
     phonetic: float
+    phonetic_word_share: float
     exact_bonus: float
     prefix_bonus: float
     # shared
@@ -67,6 +68,8 @@ class Weights:
     word_range: tuple[float, float]
     phrase_strict_min_score: float
     phrase_strict_best_share: float
+    phrase_correct_min_similarity: float
+    phonetic_word_limit: int
     inside_view_bonus: float
     importance_weight: float
     relevance: dict
@@ -78,6 +81,7 @@ class Weights:
             similarity=float(name['similarity']),
             word_similarity=float(name['word_similarity']),
             phonetic=float(name['phonetic']),
+            phonetic_word_share=float(name['phonetic_word_share']),
             exact_bonus=float(name['exact_bonus']),
             prefix_bonus=float(name['prefix_bonus']),
             min_score=float(values['min_score']),
@@ -89,6 +93,8 @@ class Weights:
             word_range=tuple(float(v) for v in values['word_range']),
             phrase_strict_min_score=float(values['phrase_strict_min_score']),
             phrase_strict_best_share=float(values['phrase_strict_best_share']),
+            phrase_correct_min_similarity=float(values['phrase_correct_min_similarity']),
+            phonetic_word_limit=int(values['phonetic_word_limit']),
             inside_view_bonus=float(values['inside_view_bonus']),
             importance_weight=float(values['importance_weight']),
             relevance={key: int(value) for key, value in values['relevance'].items()},
@@ -100,6 +106,7 @@ class Weights:
             'w_similarity': self.similarity,
             'w_word_similarity': self.word_similarity,
             'w_phonetic': self.phonetic,
+            'w_phonetic_word': self.phonetic_word_share,
             'w_exact': self.exact_bonus,
             'w_prefix': self.prefix_bonus,
             'w_inside': self.inside_view_bonus,
@@ -162,24 +169,32 @@ def set_thresholds(conn, trgm: float, word: float) -> None:
 
 # --- score expressions ---------------------------------------------------
 
-def phonetic_term(column: str, param: str, enabled: bool) -> str:
+def phonetic_term(column: str, words: str, param: str, enabled: bool) -> str:
     """The phonetic channel: the best match against any of the query's codes.
 
-    An exact code match scores 1.0 outright rather than going through
-    similarity(): two equal codes are the strongest signal this channel
-    has, and trigram similarity understates it badly on strings this short
-    ("0678" vs "0687" scores 0.25 despite being a near miss).
+    The whole name sounding like the query or a word of it (`column`, one
+    of `param`'s codes) scores 1.0 outright rather than going through
+    similarity(): equal codes are the strongest signal this channel has,
+    and trigram similarity understates it badly on strings this short
+    ("0678" vs "0687" scores 0.25 despite being a near miss). A word of the
+    name sounding like one of the query (`words`, the row's
+    `text.phonetic_tokens`) scores `ranking.name.phonetic_word_share`:
+    weaker, since the rest of the name is unaccounted for -- at 1.0
+    "Heide (Holstein)" went ahead of "Holstendamm" for "holsten". Otherwise
+    the best similarity of the whole name's code to any of the query's.
 
-    The max() over `unnest` is what lets a query name two things at once
-    ("Rathaus Neuss") match a row named only one of them.
+    Code against code, word by word, is what lets a query name two things
+    at once ("Rathaus Neuss") match a row named only one of them, and
+    "Meyer" a row named "Bäckerei Maier".
     """
     if not enabled:
         return '0.0'
-    return f"""COALESCE((
-            SELECT max(CASE WHEN {column} = code THEN 1.0
-                            ELSE similarity({column}, code) END)
+    return f"""(CASE WHEN {column} = ANY(cast({param} as text[])) THEN 1.0
+            WHEN {words} && cast({param} as text[]) THEN %(w_phonetic_word)s::real
+            ELSE COALESCE((
+            SELECT max(similarity({column}, code))
             FROM unnest(cast({param} as text[])) AS code
-        ), 0.0)"""
+        ), 0.0) END)"""
 
 
 #: The row's importance (0-100) scaled into the score. A row without a
@@ -212,12 +227,13 @@ def name_score(*, has_phonetic: bool, spatial: bool) -> str:
     scoring but would match every row in a city if it were the whole
     channel.
     """
+    phonetic = phonetic_term('o.phon_name', 'o.phon_words', '%(q_phon_tokens)s', has_phonetic)
     return f"""
           %(w_similarity)s::real * similarity(o.search_name, %(q_name)s)
         + %(w_word_similarity)s::real * GREATEST(
               word_similarity(%(q_name)s, o.search_text),
               word_similarity(o.search_name, %(q_name)s))
-        + %(w_phonetic)s::real * {phonetic_term('o.phon_name', '%(q_phon_tokens)s', has_phonetic)}
+        + %(w_phonetic)s::real * {phonetic}
         + (CASE WHEN o.search_name = %(q_name)s THEN %(w_exact)s::real ELSE 0.0 END)
         + (CASE WHEN o.search_name LIKE %(q_prefix)s THEN %(w_prefix)s::real ELSE 0.0 END)
         + {inside_view_term(spatial)}
@@ -467,6 +483,12 @@ def build_sql(plan: Plan, req, *, count_only: bool) -> str:
     # and only then joined back for the rest: the GeoJSON of every
     # candidate was built before the LIMIT threw most of it away -- all
     # 100 000 restaurants of de for a page of 200, 1 s.
+    #
+    # The text score is written once, and `score` is added up from the
+    # materialised columns in `page`. Written twice in one select list it was
+    # computed twice per candidate -- Postgres does not merge equal
+    # expressions -- and in a plain subquery it is pulled up and written
+    # twice again; the CTE is the fence that keeps it once.
     return f"""
     WITH {prefix}
     cand AS MATERIALIZED (
@@ -475,14 +497,14 @@ def build_sql(plan: Plan, req, *, count_only: bool) -> str:
     scored AS MATERIALIZED (
         SELECT {', '.join(ORDER_COLUMNS)},
                ({plan.score}) AS match,
-               ({plan.score}) + {IMPORTANCE_TERM} AS score{distance}
+               {IMPORTANCE_TERM} AS boost{distance}
         FROM {{objects}} o JOIN cand c ON c.{plan.key} = o.{plan.key}
     ),
     page AS MATERIALIZED (
         SELECT id, match, score{', distance' if has_distance else ''},
                count(*) OVER () AS total_count,
                row_number() OVER (ORDER BY {order}) AS position
-        FROM scored
+        FROM (SELECT *, match + boost AS score FROM scored) s
         WHERE match >= %(min_score)s
         ORDER BY {order}
         LIMIT %(limit)s OFFSET %(offset)s

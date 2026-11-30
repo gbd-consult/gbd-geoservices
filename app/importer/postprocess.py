@@ -242,6 +242,7 @@ def merge_streets(conn, schema: str, classifier) -> int:
             select c.component, e.search_name,
                    array_agg(distinct e.osm_id) ids,
                    min(e.name) name, min(e.phon_name) phon_name,
+                   min(e.phon_words) phon_words,
                    (array_agg(e.category order by w.importance desc nulls last, e.rank desc,
                               e.class, e.category, e.osm_id))[1] category,
                    (array_agg(e.class order by w.importance desc nulls last, e.rank desc,
@@ -254,11 +255,11 @@ def merge_streets(conn, schema: str, classifier) -> int:
             group by c.component, e.search_name
         )
         insert into {target}
-            (osm_ids, name, search_name, search_text, phon_name, search_city,
+            (osm_ids, name, search_name, search_text, phon_name, phon_words, search_city,
              categories, category, importance, class,
              addr_street, addr_housenumber, addr_postcode, addr_city,
              geom_point, geom_line, geom_polygon, geom_center, tags)
-        select m.ids, m.name, m.search_name, m.search_name, m.phon_name, null,
+        select m.ids, m.name, m.search_name, m.search_name, m.phon_name, m.phon_words, null,
                coalesce(x.categories, '{{}}'), m.category, x.importance, m.class,
                null, null, null, null,
                null, m.geom, null,
@@ -287,7 +288,7 @@ def resolve_id_object(conn, schema: str) -> int:
 
 def build_dictionaries(conn, schema: str, classifier, languages,
                        street_classes) -> dict[str, int]:
-    """osm_street and osm_category_term.
+    """osm_street, osm_place_name and osm_category_term.
 
     Street matching runs against the small distinct-name table rather than
     the main one; the term dictionary is what lets the phrase
@@ -310,6 +311,17 @@ def build_dictionaries(conn, schema: str, classifier, languages,
     """).format(street=_table(schema, 'osm_street'),
                 objects=_table(schema, 'osm_search_object')),
         {'classes': list(street_classes)}).rowcount
+
+    from search.place import PLACE_CATEGORIES
+    counts['osm_place_name'] = conn.execute(sql.SQL("""
+        insert into {place} (search_name, phon_name)
+        select search_name, min(phon_name)
+        from {objects}
+        where categories && %(categories)s and search_name <> ''
+        group by search_name
+    """).format(place=_table(schema, 'osm_place_name'),
+                objects=_table(schema, 'osm_search_object')),
+        {'categories': list(PLACE_CATEGORIES)}).rowcount
 
     from lib import text as text_module
     rows = set()

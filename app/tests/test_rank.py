@@ -92,8 +92,8 @@ def test_the_weight_params_cover_every_placeholder_in_the_scores(w):
 def test_a_channel_with_nothing_to_compare_contributes_zero():
     # An unpronounceable query has no phonetic codes; the term has to
     # disappear rather than multiply a weight by NULL.
-    assert rank.phonetic_term('o.phon_name', '%(p)s', False) == '0.0'
-    assert 'unnest' in rank.phonetic_term('o.phon_name', '%(p)s', True)
+    assert rank.phonetic_term('o.phon_name', 'o.phon_words', '%(p)s', False) == '0.0'
+    assert 'unnest' in rank.phonetic_term('o.phon_name', 'o.phon_words', '%(p)s', True)
 
 
 def test_the_spatial_clause_tests_each_geometry_column_separately():
@@ -127,6 +127,16 @@ def test_the_view_is_a_constant_to_the_planner():
         assert 'FROM area' not in sql and rank.VIEW in sql
     assert rank.area_params((9, 54, 10, 55), None) == {
         'area_wkt': 'POLYGON((9 54,10 54,10 55,9 55,9 54))'}
+
+
+def test_a_candidate_is_scored_once():
+    """Written twice -- once as `match`, once inside `score` -- the text score
+    was computed twice per candidate, since Postgres does not merge equal
+    expressions: ~17 against ~30 ms over li's 3 521 rows."""
+    from search import name, request
+    req = request.parse({'mode': 'name', 'text': 'kirche', 'near': [9.5, 47.1]})
+    sql = rank.build_sql(name.fuzzy_plan(req), req, count_only=False)
+    assert len(re.findall(r'(?<!_)similarity\(o\.search_name', sql)) == 1
 
 
 def test_distance_goes_through_geography():

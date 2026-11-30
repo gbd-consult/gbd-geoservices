@@ -23,14 +23,14 @@ def street_at(lon, lat, length=0.004):
 
 @pytest.fixture
 def search_schema(db, temp_schema):
-    for table in (t.OSM_SEARCH_OBJECT, t.OSM_SEARCH_ADDRESS, t.OSM_STREET, t.OSM_CATEGORY_TERM):
+    for table in t.SEARCH_TABLES:
         db.execute(t.ddl(temp_schema, table))
     return temp_schema
 
 
 def add_street(db, schema, name, *, postcode=None, city=None, at=WEST):
     writer = TableWriter(db, schema, t.OSM_SEARCH_OBJECT)
-    writer.add(([1], name, name, name, 'X', city, ['highway'], 'highway', 80,
+    writer.add(([1], name, name, name, 'X', ['X'], city, ['highway'], 'highway', 80,
                 'cls_road_minor', None, None, postcode, city,
                 None, street_at(*at), None, shapely.Point(*at), None, None))
     writer.close()
@@ -42,7 +42,7 @@ def add_street(db, schema, name, *, postcode=None, city=None, at=WEST):
 
 def add_address(db, schema, street, *, postcode=None, city=None, at=WEST, osm_id=99):
     writer = TableWriter(db, schema, t.OSM_SEARCH_ADDRESS)
-    writer.add((osm_id, street, street, 'X', postcode, city, '1', 1, None,
+    writer.add((osm_id, street, street, postcode, city, '1', 1, None,
                 shapely.Point(*at), None, None, None))
     writer.close()
 
@@ -51,7 +51,7 @@ def test_id_object_links_to_the_carrier(db, search_schema):
     # The reason osm_search_address carries osm_id at all: the search row's
     # id is a serial the database assigned, so this is the only handle.
     writer = TableWriter(db, search_schema, t.OSM_SEARCH_OBJECT)
-    writer.add(([4242], 'Rathaus', 'rathaus', 'rathaus', 'X', None,
+    writer.add(([4242], 'Rathaus', 'rathaus', 'rathaus', 'X', ['X'], None,
                 ['cat_poi'], 'cat_poi', 80, 'cls_poi_public', None, None, None, None,
                 None, None, shapely.MultiPolygon([[[(10.0, 54.0), (10.1, 54.0),
                                                     (10.1, 54.1), (10.0, 54.0)]], ]),
@@ -80,6 +80,23 @@ def test_street_dictionary_counts_distinct_names(db, search_schema, classifier):
     assert rows == {'hauptstrasse': 2, 'bahnhofstrasse': 1}
 
 
+def test_the_place_dictionary_holds_each_place_name_once(db, search_schema, classifier):
+    """The phrase parser's corrected pass looks misspelt places up here; a
+    street is no place."""
+    writer = TableWriter(db, search_schema, t.OSM_SEARCH_OBJECT)
+    for osm_id, category in ((1, 'cat_geography_places_town'), (2, 'cat_geography_admin_8')):
+        writer.add(([osm_id], 'Kiel', 'kiel', 'kiel', '45', ['45'], None,
+                    ['cat_geography', category.rsplit('_', 1)[0], category], category, 60, None,
+                    None, None, None, None, shapely.Point(*WEST), None, None,
+                    shapely.Point(*WEST), None, None))
+    writer.close()
+    add_street(db, search_schema, 'hauptstrasse')
+    counts = postprocess.build_dictionaries(db, search_schema, classifier, ['de'], STREET_CLASSES)
+    assert counts['osm_place_name'] == 1
+    assert db.execute(f'select search_name, phon_name from {search_schema}.osm_place_name'
+                      ).fetchall() == [('kiel', '45')]
+
+
 def test_only_streets_reach_the_street_dictionary(db, search_schema, classifier):
     """osm_street holds the search objects with a street class.
 
@@ -92,7 +109,7 @@ def test_only_streets_reach_the_street_dictionary(db, search_schema, classifier)
     writer = TableWriter(db, search_schema, t.OSM_SEARCH_OBJECT)
     for name, cls in [('muehlbach', 'cls_waterway_stream'), ('nordbahn', 'cls_rail_rail'),
                       ('namenlos', None)]:
-        writer.add(([9], name, name, name, 'X', None, ['x'], 'x', 20, cls,
+        writer.add(([9], name, name, name, 'X', ['X'], None, ['x'], 'x', 20, cls,
                     None, None, None, None, None, street_at(*EAST), None,
                     shapely.Point(*EAST), None, None))
     writer.close()
