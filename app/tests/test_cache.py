@@ -3,7 +3,8 @@
 Every component of a key becomes a path segment under the cache root, and
 all of them arrive from a request -- so the key check is a path-traversal
 guard, not tidiness. The tier split is the other thing worth testing: each
-grid is pre-cached to its own depth, not to a fixed z12.
+grid is pre-cached to its own depth, not to a fixed z12, and only a 2x tile
+is cached at all.
 """
 
 from __future__ import annotations
@@ -173,8 +174,8 @@ def test_a_file_gone_under_the_sweep_does_not_stop_it(tmp_path, monkeypatch):
 # --- the tier split ------------------------------------------------------
 
 def test_web_mercator_is_precached_to_twelve(tiers):
-    assert tiers.tier_for('GoogleMapsCompatible', 12) is tiers.precache
-    assert tiers.tier_for('GoogleMapsCompatible', 13) is tiers.ondemand
+    assert tiers.tier_for('GoogleMapsCompatible', 12, 2) is tiers.precache
+    assert tiers.tier_for('GoogleMapsCompatible', 13, 2) is tiers.ondemand
 
 
 def test_utm_is_precached_to_eight(tiers):
@@ -184,33 +185,39 @@ def test_utm_is_precached_to_eight(tiers):
     tier: looked for where nothing was ever written, and written where a
     later pre-cache run would overwrite them.
     """
-    assert tiers.tier_for('DE_EPSG_25832_ADV', 8) is tiers.precache
-    assert tiers.tier_for('DE_EPSG_25832_ADV', 9) is tiers.ondemand
+    assert tiers.tier_for('DE_EPSG_25832_ADV', 8, 2) is tiers.precache
+    assert tiers.tier_for('DE_EPSG_25832_ADV', 9, 2) is tiers.ondemand
 
 
 def test_an_unconfigured_set_falls_back_to_the_default_depth(tiers):
-    assert tiers.tier_for('SOMETHING', 12) is tiers.precache
-    assert tiers.tier_for('SOMETHING', 13) is tiers.ondemand
+    assert tiers.tier_for('SOMETHING', 12, 2) is tiers.precache
+    assert tiers.tier_for('SOMETHING', 13, 2) is tiers.ondemand
 
 
 def test_a_tile_is_read_from_the_tier_it_was_written_to(tiers):
-    tiers.set('default', 'DE_EPSG_25832_ADV', 'png', 5, 1, 1, b'low')
-    tiers.set('default', 'DE_EPSG_25832_ADV', 'png', 11, 1, 1, b'high')
-    assert tiers.precache.get('default/DE_EPSG_25832_ADV/png/5/1/1') == b'low'
-    assert tiers.ondemand.get('default/DE_EPSG_25832_ADV/png/11/1/1') == b'high'
-    assert tiers.get('default', 'DE_EPSG_25832_ADV', 'png', 5, 1, 1) == b'low'
-    assert tiers.get('default', 'DE_EPSG_25832_ADV', 'png', 11, 1, 1) == b'high'
+    tiers.set('default', 'GoogleMapsCompatible', 'png', 5, 1, 1, b'low', scale=2)
+    tiers.set('default', 'GoogleMapsCompatible', 'png', 15, 1, 1, b'high', scale=2)
+    assert tiers.precache.get('default/GoogleMapsCompatible_2x/png/5/1/1') == b'low'
+    assert tiers.ondemand.get('default/GoogleMapsCompatible_2x/png/15/1/1') == b'high'
+    assert tiers.get('default', 'GoogleMapsCompatible', 'png', 5, 1, 1, scale=2) == b'low'
+    assert tiers.get('default', 'GoogleMapsCompatible', 'png', 15, 1, 1, scale=2) == b'high'
 
 
-def test_a_2x_tile_has_its_own_tree_and_its_1x_twins_tier(tiers):
+@pytest.mark.parametrize('grid', ['GoogleMapsCompatible', 'DE_EPSG_25832_ADV'])
+@pytest.mark.parametrize('z', [5, 15])
+def test_a_1x_tile_is_never_cached(tiers, tmp_path, grid, z):
+    """Clients ask for @2x only; a 1x tile in either tier is disk no one reads."""
+    assert tiers.tier_for(grid, z) is tiers.uncached
+    tiers.set('default', grid, 'png', z, 1, 1, b'1x')
+    assert list(tmp_path.rglob('*.png')) == []
+    assert tiers.get('default', grid, 'png', z, 1, 1) is None
+
+
+def test_a_2x_tile_has_its_own_tree(tiers):
     """A 2x tile is another image of the same address: keyed apart, or one
-    ratio would be served the other's bytes. Its tier is the grid's -- so
-    the pre-cached levels are renewed by `pre-cache --force` with the 1x
-    ones, not left stale in a tier an update never empties."""
-    tiers.set('default', 'GoogleMapsCompatible', 'png', 12, 1, 1, b'1x')
+    ratio would be served the other's bytes."""
     tiers.set('default', 'GoogleMapsCompatible', 'png', 12, 1, 1, b'2x', scale=2)
     tiers.set('default', 'GoogleMapsCompatible', 'png', 13, 1, 1, b'deep', scale=2)
-    assert tiers.get('default', 'GoogleMapsCompatible', 'png', 12, 1, 1) == b'1x'
     assert tiers.get('default', 'GoogleMapsCompatible', 'png', 12, 1, 1, scale=2) == b'2x'
     assert tiers.precache.get('default/GoogleMapsCompatible_2x/png/12/1/1') == b'2x'
     assert tiers.ondemand.get('default/GoogleMapsCompatible_2x/png/13/1/1') == b'deep'
@@ -252,10 +259,10 @@ def test_the_configured_depth_routes_the_set_it_names(tmp_path):
     facade = TileCacheFacade(
         FilesystemCache(tmp_path / 'precache'), FilesystemCache(tmp_path / 'ondemand'),
         cache_module.precache_depths({'GoogleMapsCompatible': 12, 'DE_EPSG_25832_ADV': 8}, sets))
-    assert facade.tier_for('DE_EPSG_25832_ADV', 8) is facade.precache
-    assert facade.tier_for('DE_EPSG_25832_ADV', 9) is facade.ondemand
-    assert facade.tier_for('GoogleMapsCompatible', 12) is facade.precache
-    assert facade.tier_for('GoogleMapsCompatible', 13) is facade.ondemand
+    assert facade.tier_for('DE_EPSG_25832_ADV', 8, 2) is facade.precache
+    assert facade.tier_for('DE_EPSG_25832_ADV', 9, 2) is facade.ondemand
+    assert facade.tier_for('GoogleMapsCompatible', 12, 2) is facade.precache
+    assert facade.tier_for('GoogleMapsCompatible', 13, 2) is facade.ondemand
 
 
 def test_from_the_nocache_level_on_neither_tier_is_read_or_written(tmp_path):
@@ -266,13 +273,13 @@ def test_from_the_nocache_level_on_neither_tier_is_read_or_written(tmp_path):
     facade = TileCacheFacade(
         FilesystemCache(tmp_path / 'precache'), FilesystemCache(tmp_path / 'ondemand'),
         DEPTHS, nocache_from=cache_module.nocache_levels({'GoogleMapsCompatible': 17}, sets))
-    assert facade.tier_for('GoogleMapsCompatible', 16) is facade.ondemand
-    assert facade.tier_for('GoogleMapsCompatible', 17) is facade.uncached
-    assert facade.tier_for('DE_EPSG_25832_ADV', 14) is facade.ondemand
+    assert facade.tier_for('GoogleMapsCompatible', 16, 2) is facade.ondemand
+    assert facade.tier_for('GoogleMapsCompatible', 17, 2) is facade.uncached
+    assert facade.tier_for('DE_EPSG_25832_ADV', 14, 2) is facade.ondemand
 
-    facade.set('default', 'GoogleMapsCompatible', 'png', 17, 1, 1, b'x')
+    facade.set('default', 'GoogleMapsCompatible', 'png', 17, 1, 1, b'x', scale=2)
     assert list(tmp_path.rglob('*.png')) == []
-    assert facade.get('default', 'GoogleMapsCompatible', 'png', 17, 1, 1) is None
+    assert facade.get('default', 'GoogleMapsCompatible', 'png', 17, 1, 1, scale=2) is None
 
 
 def test_an_uncached_tile_does_not_count_towards_a_sweep(tmp_path, monkeypatch):
@@ -283,7 +290,8 @@ def test_an_uncached_tile_does_not_count_towards_a_sweep(tmp_path, monkeypatch):
                              nocache_from={'GoogleMapsCompatible': 17})
     sweeper = serving.Sweeper()
     monkeypatch.setattr(sweeper, 'limit_bytes', lambda: 100)
-    sweeper.note(facade, 'GoogleMapsCompatible', 17, 1000)
+    sweeper.note(facade, 'GoogleMapsCompatible', 17, 1000, 2)
+    sweeper.note(facade, 'GoogleMapsCompatible', 13, 1000, 1)     # 1x: never stored
     assert sweeper._written == 0
 
 
@@ -355,8 +363,8 @@ def test_nocache_reads_and_writes_neither_tier(tmp_path, monkeypatch):
     monkeypatch.setattr(cache_module, 'cache_root', lambda area=None: tmp_path)
     facade = cache_module.build('de_sh')
     for z in (8, 16):
-        facade.set('default', 'GoogleMapsCompatible', 'png', z, 1, 2, b'tile')
-        assert facade.get('default', 'GoogleMapsCompatible', 'png', z, 1, 2) is None
+        facade.set('default', 'GoogleMapsCompatible', 'png', z, 1, 2, b'tile', scale=2)
+        assert facade.get('default', 'GoogleMapsCompatible', 'png', z, 1, 2, scale=2) is None
     assert not any(tmp_path.rglob('*'))
 
 

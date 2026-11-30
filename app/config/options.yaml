@@ -12,16 +12,12 @@ db:
   port: 6432                # database, user and password are postgres.env's, not options
   mapnik_pool_size: 40      # Mapnik's PostGIS connections, one pool for every theme: at least the concurrent renders, which Starlette's 40 worker threads cap; a render that finds it full fails
 
-precache:                       # highest level pre-cached per grid
+precache:                       # highest level pre-cached per grid; only 2x tiles are cached, so only Web Mercator has one
   GoogleMapsCompatible: 12
-  DE_EPSG_25832_ADV: 8
-  DE_EPSG_25833_ADV: 8
 pre_cache_fast_max: 1000    # `manage.py pre-cache --fast`: the levels with at most this many tiles per grid
 ondemand_cache_max_mb: 10240
 nocache_from:                   # per grid, the first level that is rendered on every request and never cached
   GoogleMapsCompatible: 20
-  DE_EPSG_25832_ADV: 16         # about the ground resolution of z20
-  DE_EPSG_25833_ADV: 16         # about the ground resolution of z20
 nocache: false              # no tile cache: neither tier is read or written, every tile is rendered, and tiles and icons are sent no-store
 map_pool_size: 4            # Mapnik Map objects per theme = concurrent renders per theme
 serve_grids: [GoogleMapsCompatible, DE_EPSG_25832_ADV, DE_EPSG_25833_ADV]  # the grids of styles/grids.yaml to advertise, render, pre-cache; others 404

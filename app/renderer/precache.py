@@ -5,8 +5,8 @@ without them a low-zoom tile costs hundreds of milliseconds of database
 time, and with them seeding the tier is a few minutes of offline work
 instead of a permanent per-request cost.
 
-For a non-3857 set this is also where the reprojection is paid, once
-(DESIGN.md "Cache and pre-cache").
+Only the Web Mercator grid is seeded, and only at 2x: those are the only
+tiles cached (`renderer.cache`).
 
 Threads, not processes: Mapnik releases the GIL while rendering, and the
 MapRegistry pool already bounds how many tiles of one theme can render at
@@ -99,10 +99,10 @@ def fast_depth(tms: matrix.TileMatrixSet, bbox: BBox, max_tiles: int) -> int:
 
 
 def scales_for(tms: matrix.TileMatrixSet) -> tuple[int, ...]:
-    """Every pixel ratio a grid is served at, so a refresh renews the 2x
-    tiles of the pre-cached levels with the 1x ones. Only `/xyz` serves 2x,
-    and `/xyz` is the Web Mercator grid."""
-    return core.SCALES if tms.crs.lower() == core.DEFAULT_CRS else (1,)
+    """The pixel ratios a grid is pre-cached at: only 2x is cached
+    (`renderer.cache`), and only `/xyz` -- the Web Mercator grid -- serves 2x,
+    so every other grid has none."""
+    return (2,) if tms.crs.lower() == core.DEFAULT_CRS else ()
 
 
 def seed(registry, tiers, tms: matrix.TileMatrixSet, theme: str, bbox: BBox,
@@ -166,6 +166,8 @@ def run(schema: str | None = None, themes=None, grid_ids=None, *, fmt: str = 'pn
 
     out: dict[str, dict[str, Result]] = {}
     for identifier, tms in sets.items():
+        if not scales_for(tms):
+            continue
         # A registry per set, not per run: each set has its own compiled
         # XML (the scale arithmetic differs -- see renderer.styles), and
         # holding every set's pools at once would be `sets x themes x

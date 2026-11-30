@@ -68,10 +68,10 @@ class Sweeper:
         except (TypeError, ValueError):
             return 0
 
-    def note(self, cache, tile_matrix_set: str, z: int, written: int) -> None:
+    def note(self, cache, tile_matrix_set: str, z: int, written: int, scale: int = 1) -> None:
         """Record a write, and sweep if enough has accumulated."""
         limit = self.limit_bytes()
-        if not limit or cache.tier_for(tile_matrix_set, z) is not cache.ondemand:
+        if not limit or cache.tier_for(tile_matrix_set, z, scale) is not cache.ondemand:
             # The pre-cache tier is bounded by the pre-cache, not by this:
             # evicting a pre-cached tile would mean rendering it again on
             # demand, which is the cost the pre-cache exists to avoid.
@@ -197,7 +197,7 @@ def serve(request: Request, *, theme: str, tms, level: int, col: int, row: int,
             raise HTTPException(status_code=500, detail='tile render failed') from exc
         with steps.step('store'):
             cache.set(theme, tms.identifier, fmt, level, col, row, data, scale)
-        sweeper.note(cache, tms.identifier, level, len(data))
+        sweeper.note(cache, tms.identifier, level, len(data), scale)
     suffix = '' if scale == 1 else f'@{scale}x'
     timing.report(log, steps,
                   f'tile {theme}/{tms.identifier}/{level}/{col}/{row}{suffix}.{fmt}')

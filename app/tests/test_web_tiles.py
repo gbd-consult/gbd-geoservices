@@ -294,7 +294,7 @@ class FakeCache:
         self.precache = object()
         self._depth = precached_depth
 
-    def tier_for(self, tile_matrix_set, z):
+    def tier_for(self, tile_matrix_set, z, scale):
         return self.precache if z <= self._depth else self.ondemand
 
 
@@ -305,7 +305,7 @@ def test_the_precache_tier_is_never_swept(monkeypatch):
     monkeypatch.setattr(sweeper, 'limit_bytes', lambda: 1024)
     tier = FakeTier()
     cache = FakeCache(tier)
-    sweeper.note(cache, 'GoogleMapsCompatible', 5, 10_000_000)
+    sweeper.note(cache, 'GoogleMapsCompatible', 5, 10_000_000, 2)
     assert tier.evicted_to is None
 
 
@@ -319,7 +319,7 @@ def test_a_sweep_is_scheduled_not_run_per_write(monkeypatch):
     cache = FakeCache(tier)
 
     below = int(limit * serving.SWEEP_AFTER_FRACTION) - 1
-    sweeper.note(cache, 'GoogleMapsCompatible', 14, below)
+    sweeper.note(cache, 'GoogleMapsCompatible', 14, below, 2)
     assert tier.evicted_to is None
 
 
@@ -332,7 +332,7 @@ def test_crossing_the_threshold_sweeps(monkeypatch):
     # module -- and deadlock the test client.
     monkeypatch.setattr(sweeper, '_start', sweeper._sweep)
     tier = FakeTier()
-    sweeper.note(FakeCache(tier), 'GoogleMapsCompatible', 14, limit)
+    sweeper.note(FakeCache(tier), 'GoogleMapsCompatible', 14, limit, 2)
     assert tier.evicted_to == int(limit * serving.SWEEP_TARGET_FRACTION)
 
 
@@ -344,8 +344,8 @@ def test_a_second_sweep_does_not_start_while_one_is_running(monkeypatch):
     monkeypatch.setattr(sweeper, '_start', lambda tier, limit: starts.append(limit))
     tier = FakeTier()
     cache = FakeCache(tier)
-    sweeper.note(cache, 'GoogleMapsCompatible', 14, 1000)
-    sweeper.note(cache, 'GoogleMapsCompatible', 14, 1000)
+    sweeper.note(cache, 'GoogleMapsCompatible', 14, 1000, 2)
+    sweeper.note(cache, 'GoogleMapsCompatible', 14, 1000, 2)
     assert len(starts) == 1
 
 
@@ -357,7 +357,7 @@ def test_no_limit_configured_means_no_sweep(monkeypatch):
     sweeper = serving.Sweeper()
     monkeypatch.setattr(sweeper, 'limit_bytes', lambda: 0)
     tier = FakeTier()
-    sweeper.note(FakeCache(tier), 'GoogleMapsCompatible', 14, 10**9)
+    sweeper.note(FakeCache(tier), 'GoogleMapsCompatible', 14, 10**9, 2)
     assert tier.evicted_to is None
 
 
@@ -467,3 +467,33 @@ def test_serve_names_the_set_it_was_asked_for(monkeypatch, tmp_path, crs, identi
                   fmt='png', schema='probe')
     assert recorder.calls == [{'theme': 'default_std', 'crs': tms.crs,
                                'matrix_set': identifier}]
+
+
+def test_only_a_2x_tile_is_written_to_the_cache(monkeypatch, tmp_path):
+    """Clients ask for @2x only: a 1x tile is rendered on every request and
+    never stored, so it cannot fill the disk the 2x tiles need."""
+    from renderer import cache as cache_module
+    from renderer import core, matrix
+
+    recorder = Recorder()
+    monkeypatch.setattr(core, 'render_tile', recorder.render_tile)
+    monkeypatch.setattr(serving, '_caches', {})
+    monkeypatch.setattr(cache_module, 'cache_root', lambda area=None: tmp_path)
+    tms = matrix.load()['GoogleMapsCompatible']
+
+    class Req:
+        query_params = {}
+        headers = {}
+        state = types.SimpleNamespace()
+
+    for _ in range(2):
+        serving.serve(Req(), theme='default_std', tms=tms, level=14, col=1, row=1,
+                      fmt='png', schema='probe')
+    assert len(recorder.calls) == 2
+    assert list(tmp_path.rglob('*.png')) == []
+
+    for _ in range(2):
+        serving.serve(Req(), theme='default_std', tms=tms, level=14, col=1, row=1,
+                      fmt='png', schema='probe', scale=2)
+    assert len(recorder.calls) == 3
+    assert [p.parts[-5] for p in tmp_path.rglob('*.png')] == ['GoogleMapsCompatible_2x']

@@ -716,10 +716,8 @@ def test_a_utm_level_resolves_to_the_3857_zoom_of_the_same_pixel_size(
         db, two_sets, level, zoom):
     """The arithmetic the per-set file exists to get right, end to end.
 
-    Level 8 must land on z12: a non-3857 set is pre-cached to the ground
-    resolution of 3857's z12 (DESIGN.md "Cache and pre-cache"), and
-    `precache: {DE_EPSG_25832_ADV: 8}` is that rule's answer. It is only the
-    answer once the latitude correction is applied.
+    Level 8 must land on z12: the two have about the same ground
+    resolution, and only once the latitude correction is applied.
     """
     tms = two_sets['DE_EPSG_25832_ADV']
     # What Mapnik reports for this level: the map is in true metres.
