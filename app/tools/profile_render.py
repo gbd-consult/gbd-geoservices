@@ -77,19 +77,26 @@ def log(msg: str) -> None:
 
 
 class TileMatrixSet:
+    """A set as the capabilities declare it. The tile width is read, not
+    assumed: a 512 px tile's scale denominator is half a 256 px one's, so
+    ground per tile is width x denominator x pixel size."""
+
     def __init__(self, identifier: str, crs: str, top_left: tuple[float, float],
-                 scales: dict[str, float]) -> None:
+                 scales: dict[str, float], widths: dict[str, int]) -> None:
         self.identifier = identifier
         self.crs = crs
         self.top_left = top_left
         self.scales = scales
+        self.widths = widths
 
     def level_for_zoom(self, zoom: int) -> str:
-        target = WEB_MERCATOR_SCALE0 / 2**zoom
-        return min(self.scales, key=lambda k: abs(math.log(self.scales[k] / target)))
+        """The level whose tiles cover the ground of a Web Mercator zoom's."""
+        target = TILE_SIZE * WEB_MERCATOR_SCALE0 / 2**zoom
+        return min(self.scales, key=lambda k: abs(math.log(
+            self.widths[k] * self.scales[k] / target)))
 
     def tile_span(self, level: str) -> float:
-        return TILE_SIZE * self.scales[level] * PIXEL_SIZE_M
+        return self.widths[level] * self.scales[level] * PIXEL_SIZE_M
 
     def tile_for(self, x: float, y: float, level: str) -> tuple[int, int]:
         span = self.tile_span(level)
@@ -113,13 +120,15 @@ def fetch_capabilities(base_url: str, api_key: str = '') -> dict[str, TileMatrix
         identifier = tms.find(f'{OWS}Identifier').text
         crs = tms.find(f'{OWS}SupportedCRS').text
         crs = 'EPSG:' + crs.rsplit(':', 1)[-1]
-        scales = {}
+        scales, widths = {}, {}
         top_left = None
         for tm in tms.findall(f'{WMTS}TileMatrix'):
-            scales[tm.find(f'{OWS}Identifier').text] = float(tm.find(f'{WMTS}ScaleDenominator').text)
+            level = tm.find(f'{OWS}Identifier').text
+            scales[level] = float(tm.find(f'{WMTS}ScaleDenominator').text)
+            widths[level] = int(tm.find(f'{WMTS}TileWidth').text)
             if top_left is None:
                 top_left = tuple(float(v) for v in tm.find(f'{WMTS}TopLeftCorner').text.split())
-        sets[crs] = TileMatrixSet(identifier, crs, top_left, scales)
+        sets[crs] = TileMatrixSet(identifier, crs, top_left, scales, widths)
     return sets
 
 
@@ -501,8 +510,9 @@ def write_report(args, env, box, sets, http_rows, layer_results) -> None:
     origin = 'given' if args.bbox else 'inner half of the data extent'
     out(f'- tile box (lon/lat, {origin}): {box[0]:.3f} {box[1]:.3f} -- {box[2]:.3f} {box[3]:.3f}, '
         f'seed {args.seed}, up to {args.per_zoom} tiles with buildings per zoom')
-    out(f'- themes: {", ".join(args.themes)}; pixel ratio {args.scale} '
-        f'({TILE_SIZE * args.scale} px tiles)')
+    # WMTS -- every CRS but EPSG:3857 -- serves every tile at 2x, whatever --scale says.
+    out(f'- themes: {", ".join(args.themes)}; /xyz at pixel ratio {args.scale} '
+        f'({TILE_SIZE * args.scale} px tiles), WMTS at 2 (512 px)')
     out('- crs: ' + ', '.join(f'{crs} ({sets[crs].identifier})' for crs in args.crs))
     out()
 

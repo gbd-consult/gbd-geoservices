@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from renderer import matrix, precache
-from renderer.cache import FilesystemCache, TileCacheFacade
+from renderer.cache import FilesystemCache, NullCache, TileCacheFacade
 
 GRIDS = {
     'GoogleMapsCompatible': {'crs': 'EPSG:3857',
@@ -176,13 +176,14 @@ def test_tiles_land_in_the_precache_tier_not_on_demand(web, tiers):
     assert tiers.ondemand.get(key) is None
 
 
-def test_only_web_mercator_is_seeded_and_only_at_2x(web):
-    """Only 2x tiles are cached, and only `/xyz` -- the Web Mercator grid --
-    serves 2x: a 1x seed, or any seed of a UTM grid, is tiles no request
-    ever reads from the cache."""
+def test_only_a_set_with_a_precache_depth_is_seeded_and_only_at_2x(web):
+    """Only 2x tiles are cached, so a 1x seed is tiles no request ever
+    reads. A set without a `precache` depth is cached on demand only: its
+    seed would land in no tier a request reads."""
     utm = matrix.load(['DE_EPSG_25832_ADV'], GRIDS)['DE_EPSG_25832_ADV']
-    assert precache.scales_for(web) == (2,)
-    assert precache.scales_for(utm) == ()
+    tiers = TileCacheFacade(NullCache(), NullCache(), {web.identifier: 12})
+    assert precache.to_seed(tiers, {web.identifier: web, utm.identifier: utm}) == [web]
+    assert precache.SCALE == 2
 
 
 def test_a_2x_seed_renders_at_2x_and_stores_apart(web, tiers):

@@ -19,6 +19,12 @@ mosaic of tiles, and it is not cached: an arbitrary bbox has no tile address.
   1.1.1 (`SRS=`) it is lon/lat as for every other CRS.
 - **the OnlineResources carry the key through**, as the WMTS ResourceURLs do
   (`web/wmts.py`): QGIS can only send `?key=`.
+- **a DPI renders at that pixel ratio** (`scale_from`). WMS has no standard
+  parameter for it, so the vendors' are read: `DPI` (QGIS), `MAP_RESOLUTION`
+  (MapServer) and `FORMAT_OPTIONS=dpi:N` (GeoServer). The OGC standardized
+  pixel, 0.28 mm, is 90.7 dpi and a scale factor of 1; 181 dpi is the 2x of
+  `/xyz@2x`: strokes, fonts and icons twice the pixels, the content of the
+  scale the bbox and size give. Without one a GetMap renders at 1.
 
 Parameter names are case-insensitive, values are not (`wmts.ci_params`).
 """
@@ -31,6 +37,7 @@ from xml.etree import ElementTree as ET
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from lib import config, db, i18n, timing
+from renderer.queries import STANDARDIZED_PIXEL_SIZE_M
 from web import auth, formats, httpcache, meta, serving
 from web import legend as legend_routes
 from web.wmts import base_url, ci_params
@@ -41,6 +48,12 @@ router = APIRouter(tags=['wms'], dependencies=[Depends(auth.requires('tiles'))])
 
 WMS_NS = 'http://www.opengis.net/wms'
 XLINK_NS = 'http://www.w3.org/1999/xlink'
+
+#: The DPI a scale factor of 1 renders at: the OGC standardized pixel.
+STANDARD_DPI = 0.0254 / STANDARDIZED_PIXEL_SIZE_M
+#: The scale factors a DPI may ask for. Below, strokes and fonts thin out to
+#: nothing; above, a map is all labels and icons.
+MIN_SCALE, MAX_SCALE = 0.5, 4.0
 
 #: Rendered with the Web Mercator file and its scale arithmetic.
 GEOGRAPHIC = 'EPSG:4326'
@@ -113,18 +126,41 @@ def get_map(request: Request, params: dict[str, str]) -> Response:
     fmt = serving.check_format(params.get('format') or 'image/png')
     theme = serving.check_theme(layers[0], schema)
     tms = sets[crs]
+    scale = scale_from(params)
 
     steps = timing.Steps()
     try:
         data = core.render_tile(theme, bbox, fmt, crs, tms.identifier, steps=steps,
-                                size=(width, height))
+                                size=(width, height), scale=scale)
     except Exception as exc:                  # noqa: BLE001
         log.exception('WMS render failed for %s %s %s', theme, crs, bbox)
         raise HTTPException(status_code=500, detail='map render failed') from exc
-    timing.report(log, steps, f'wms {theme} {crs} {width}x{height}')
+    timing.report(log, steps, f'wms {theme} {crs} {width}x{height} x{scale:.2f}')
 
     headers = httpcache.headers(httpcache.tile_etag(data), versioned=False)
     return Response(content=data, media_type=formats.mime_for(fmt), headers=headers)
+
+
+def scale_from(params: dict[str, str]) -> float:
+    """The scale factor a GetMap's DPI asks for, 1 without one (module
+    docstring). Clients that send several send the same value in each."""
+    dpi = params.get('dpi') or params.get('map_resolution')
+    if not dpi:
+        options = (part.split(':', 1) for part in (params.get('format_options') or '').split(';'))
+        dpi = next((value[0] for name, *value in options
+                    if name.strip().lower() == 'dpi' and value), None)
+    if not dpi:
+        return 1.0
+    try:
+        scale = float(dpi) / STANDARD_DPI
+    except ValueError:
+        raise HTTPException(status_code=400, detail='DPI must be a number') from None
+    if not MIN_SCALE <= scale <= MAX_SCALE:
+        raise HTTPException(
+            status_code=400,
+            detail=f'DPI must be between {MIN_SCALE * STANDARD_DPI:.0f} '
+                   f'and {MAX_SCALE * STANDARD_DPI:.0f}')
+    return scale
 
 
 # --- GetCapabilities -----------------------------------------------------

@@ -63,12 +63,20 @@ function currentFormat() {
   return formatSelect.value in formats ? formatSelect.value : 'png';
 }
 
-// The `@2x` suffix, or none. Resolved here rather than left to Leaflet's
-// `{r}`, so the request URL box shows which tiles are actually loaded.
-function ratioSuffix() {
+// Whether to load 2x images: the ratio picked, or with `auto` the screen's.
+// Resolved here rather than left to Leaflet's `{r}`, so the request URL box
+// shows which tiles are actually loaded.
+function twoX() {
   const ratio = ratioSelect.value;
-  return ratio === '2x' || (ratio === 'auto' && L.Browser.retina) ? '@2x' : '';
+  return ratio === '2x' || (ratio === 'auto' && L.Browser.retina);
 }
+
+function ratioSuffix() {
+  return twoX() ? '@2x' : '';
+}
+
+// The DPI of a 2x GetMap: twice the OGC standardized pixel's (web/wms.py).
+const WMS_2X_DPI = 2 * 0.0254 / 0.00028;
 
 // XYZ is Web Mercator by definition, so the grid picker applies to WMTS
 // and WMS only -- and not while searching (see webMercatorLock).
@@ -93,14 +101,16 @@ export function pickedCrs() {
 
 // All four address the same tile. In every configured grid level N *is*
 // the quadtree level N, so XYZ z/x/y and WMTS TILEMATRIX/TILECOL/TILEROW
-// are the same three numbers in a different spelling. WMS has no tile
-// address: each tile is a GetMap of its own bbox in the grid's CRS, which
-// the server renders with that grid's XML and never caches.
+// are the same three numbers in a different spelling. A WMTS tile is always
+// the 512 px 2x one. WMS has no tile address: each tile is a GetMap of its
+// own bbox in the grid's CRS, which the server renders with that grid's XML
+// and never caches; at 2x it is 512 px at twice the standard DPI.
 function urlTemplateFor(mode, theme, gridId, format, version) {
   const bust = `v=${version}`;
   if (mode === 'wms') {
+    const size = twoX() ? `WIDTH=512&HEIGHT=512&DPI=${WMS_2X_DPI}` : 'WIDTH=256&HEIGHT=256';
     return `/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${theme}&STYLES=`
-      + `&CRS=${grids[gridId]?.crs ?? 'EPSG:3857'}&BBOX={bbox}&WIDTH=256&HEIGHT=256`
+      + `&CRS=${grids[gridId]?.crs ?? 'EPSG:3857'}&BBOX={bbox}&${size}`
       + `&FORMAT=${encodeURIComponent(formats[format])}&${bust}${api.keyParam('&')}`;
   }
   if (mode === 'wmts-kvp') {
@@ -192,8 +202,8 @@ export function setWebMercatorLock(locked) {
 
 function syncGridControl() {
   gridSelect.disabled = webMercatorLock || currentMode() === 'xyz';
-  // Only /xyz has @2x tiles.
-  ratioSelect.disabled = currentMode() !== 'xyz';
+  // A WMTS tile is always 2x; /xyz and WMS take the ratio picked.
+  ratioSelect.disabled = currentMode().startsWith('wmts');
 }
 
 function updateHints() {
@@ -217,17 +227,20 @@ function updateHints() {
 function updateTier() {
   const map = mapview.getMap();
   const grid = grids[currentGridId()];
-  if (!map || !grid || grid.precache_depth == null) {
+  if (!map || !grid) {
     tierBox.textContent = '';
     return;
   }
   const zoom = Math.round(map.getZoom());
-  if (currentMode() !== 'xyz' || !ratioSuffix()) {
-    // Only @2x tiles are cached (renderer/cache.py).
+  const mode = currentMode();
+  if (mode === 'wms' || (mode === 'xyz' && !twoX())) {
+    // Only 2x tiles are cached, and no GetMap (renderer/cache.py).
     tierBox.textContent = t('tier_uncached', { zoom });
     return;
   }
-  tierBox.textContent = t(zoom <= grid.precache_depth ? 'tier_precache' : 'tier_on_demand', { zoom });
+  // A grid without a pre-cache depth is cached on demand only.
+  const depth = grid.precache_depth ?? -1;
+  tierBox.textContent = t(zoom <= depth ? 'tier_precache' : 'tier_on_demand', { zoom });
 }
 
 function themesMessage(error) {

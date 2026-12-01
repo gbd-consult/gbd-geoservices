@@ -5,8 +5,8 @@ without them a low-zoom tile costs hundreds of milliseconds of database
 time, and with them seeding the tier is a few minutes of offline work
 instead of a permanent per-request cost.
 
-Only the Web Mercator grid is seeded, and only at 2x: those are the only
-tiles cached (`renderer.cache`).
+Only the sets with a `precache` depth are seeded -- by default the Web
+Mercator grid -- and only at 2x, the only tiles cached (`renderer.cache`).
 
 Threads, not processes: Mapnik releases the GIL while rendering, and the
 MapRegistry pool already bounds how many tiles of one theme can render at
@@ -98,11 +98,15 @@ def fast_depth(tms: matrix.TileMatrixSet, bbox: BBox, max_tiles: int) -> int:
     return level
 
 
-def scales_for(tms: matrix.TileMatrixSet) -> tuple[int, ...]:
-    """The pixel ratios a grid is pre-cached at: only 2x is cached
-    (`renderer.cache`), and only `/xyz` -- the Web Mercator grid -- serves 2x,
-    so every other grid has none."""
-    return (2,) if tms.crs.lower() == core.DEFAULT_CRS else ()
+#: The pixel ratio the pre-cache seeds at: only 2x tiles are cached
+#: (`renderer.cache`), and every grid is served at 2x -- `/xyz@2x` and WMTS.
+SCALE = 2
+
+
+def to_seed(tiers, sets: dict) -> list[matrix.TileMatrixSet]:
+    """The sets the pre-cache seeds: those with a `precache` depth. A set
+    without one is cached on demand only (`renderer.cache`)."""
+    return [tms for tms in sets.values() if tiers.depth_for(tms.identifier) >= 0]
 
 
 def seed(registry, tiers, tms: matrix.TileMatrixSet, theme: str, bbox: BBox,
@@ -165,9 +169,8 @@ def run(schema: str | None = None, themes=None, grid_ids=None, *, fmt: str = 'pn
                    for identifier, tms in sets.items()}
 
     out: dict[str, dict[str, Result]] = {}
-    for identifier, tms in sets.items():
-        if not scales_for(tms):
-            continue
+    for tms in to_seed(tiers, sets):
+        identifier = tms.identifier
         # A registry per set, not per run: each set has its own compiled
         # XML (the scale arithmetic differs -- see renderer.styles), and
         # holding every set's pools at once would be `sets x themes x
@@ -188,10 +191,10 @@ def run(schema: str | None = None, themes=None, grid_ids=None, *, fmt: str = 'pn
         if fast:
             depth = min(depth, fast_depth(tms, extents[identifier],
                                           int(config.opt('pre_cache_fast_max'))))
-        for scale, theme in itertools.product(scales_for(tms), loaded):
+        for theme in loaded:
             result = seed(registry, tiers, tms, theme, extents[identifier], depth,
-                          fmt=fmt, workers=workers, force=force, scale=scale)
-            name = cache_module.scaled_set(tms.identifier, scale)
+                          fmt=fmt, workers=workers, force=force, scale=SCALE)
+            name = cache_module.scaled_set(tms.identifier, SCALE)
             out.setdefault(name, {})[theme] = result
             log.info('%s %s: %d tiles, %d rendered, %d already cached, %.1f s',
                      name, theme, result.tiles, result.rendered,

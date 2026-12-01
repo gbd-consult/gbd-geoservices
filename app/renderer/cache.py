@@ -1,11 +1,15 @@
 """Tile cache: two filesystem tiers, keyed `theme/set/format/z/x/y`.
 
-Only 2x tiles are cached: clients ask for `@2x`, so a 1x tile -- on any
-grid, the UTM ones included -- is rendered on every request and never stored.
+Only 2x tiles are cached: `/xyz@2x` and every WMTS tile are 2x, so a 1x
+tile -- an `/xyz` one without `@2x` -- is rendered on every request and
+never stored.
 
 Every TileMatrixSet caches separately, each pre-cached to its own depth
 (`precache: {GoogleMapsCompatible: 12}`), so the cutoff is per set, not a
-constant.
+constant. A set with no `precache` entry has no pre-cache tier: its tiles
+are cached on demand only. In the pre-cache tier they would be written by
+requests, never seeded by `manage.py pre-cache`, and never emptied by
+`drop-cache --ondemand` -- after an update they would stay the old data's.
 
 From a set's `nocache_from` level on, nothing is cached at all. A tile that
 deep renders no slower than a z16 one, but two requests rarely ask for the
@@ -30,12 +34,6 @@ log = logging.getLogger('renderer')
 #: `/` or a `..` is perfectly legal to send. Restricting them to a
 #: name shape is what stops a request addressing a path of its choosing.
 _SAFE = re.compile(r'\A[A-Za-z0-9][A-Za-z0-9._-]*\Z')
-
-
-#: What a set with no `precache` entry is assumed to be seeded to. It is
-#: the Web Mercator depth, and a value here is better than a set whose two tiers disagree about who owns
-#: a level.
-DEFAULT_DEPTH = 12
 
 
 class InvalidTileKey(ValueError):
@@ -208,26 +206,26 @@ class TileCacheFacade:
     """
 
     def __init__(self, precache: TileCache, ondemand: TileCache,
-                 depths: dict[str, int], default_depth: int = DEFAULT_DEPTH,
+                 depths: dict[str, int],
                  nocache_from: dict[str, int] | None = None) -> None:
         self.precache = precache
         self.ondemand = ondemand
         self.uncached = NullCache()
         self.depths = depths
-        self.default_depth = default_depth
         self.nocache_from = nocache_from or {}
 
     def depth_for(self, tile_matrix_set: str) -> int:
-        """The deepest level of this set that the pre-cache owns.
+        """The deepest level of this set that the pre-cache owns; -1, none,
+        for a set without a `precache` entry (module docstring).
 
         Keyed by the identifier a request sends, not by the CRS code the
         option is written with -- see the module docstring.
         """
-        return self.depths.get(tile_matrix_set, self.default_depth)
+        return self.depths.get(tile_matrix_set, -1)
 
     def tier_for(self, tile_matrix_set: str, z: int, scale: int = 1) -> TileCache:
         if scale == 1:
-            # Clients ask for @2x; a 1x tile is rendered but never stored.
+            # Clients ask for 2x; a 1x tile is rendered but never stored.
             return self.uncached
         if z <= self.depth_for(tile_matrix_set):
             return self.precache

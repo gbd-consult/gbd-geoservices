@@ -157,8 +157,8 @@ devtools.xyz_only:
   de: (nur XYZ)
   en: (XYZ only)
 devtools.ratio_hint:
-  de: 2x lädt die 512-px-Kacheln (@2x); auto nimmt sie auf einem Bildschirm mit Pixelverhältnis über 1.
-  en: 2x loads the 512 px tiles (@2x); auto takes them on a screen with a pixel ratio above 1.
+  de: 2x lädt die 512-px-Kacheln (@2x) und WMS mit doppelter DPI; auto nimmt sie auf einem Bildschirm mit Pixelverhältnis über 1. WMTS-Kacheln sind immer 2x.
+  en: 2x loads the 512 px tiles (@2x) and WMS at twice the DPI; auto takes them on a screen with a pixel ratio above 1. WMTS tiles are always 2x.
 devtools.request_url:
   de: Anfrage-URL
   en: Request URL
@@ -353,8 +353,8 @@ devtools.js.tier_on_demand:
   de: 'Stufe {zoom}: bei Bedarf gerendert, dann gecacht'
   en: 'level {zoom}: rendered on demand, then cached'
 devtools.js.tier_uncached:
-  de: 'Stufe {zoom}: 1x, bei jeder Anfrage gerendert, nie gecacht'
-  en: 'level {zoom}: 1x, rendered on every request, never cached'
+  de: 'Stufe {zoom}: bei jeder Anfrage gerendert, nie gecacht'
+  en: 'level {zoom}: rendered on every request, never cached'
 devtools.js.themes_error:
   de: 'Kartenstile: {message}'
   en: 'themes: {message}'

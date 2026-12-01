@@ -80,7 +80,7 @@ class MapnikBackend(Protocol):
     def load_map(self, xml_path: Path, width: int, height: int) -> Any: ...
 
     def render(self, handle: Any, bbox: BBox, fmt: str, crs: str,
-               size: tuple[int, int], scale: int) -> bytes: ...
+               size: tuple[int, int], scale: float) -> bytes: ...
 
 
 #: Mapnik's encoder names for the canonical short formats the rest of the
@@ -143,7 +143,7 @@ class RealMapnikBackend:
             cls._fonts_registered = True
 
     def render(self, handle: Any, bbox: BBox, fmt: str, crs: str,
-               size: tuple[int, int], scale: int) -> bytes:
+               size: tuple[int, int], scale: float) -> bytes:
         import mapnik
 
         # `.srs` and the size are plain mutable state: this repoints an
@@ -269,7 +269,7 @@ class MapRegistry:
 
     def render(self, theme: str, bbox: BBox, fmt: str, crs: str = DEFAULT_CRS,
                matrix_set: str = DEFAULT_MATRIX_SET, steps=None,
-               size: tuple[int, int] | None = None, scale: int = 1) -> bytes:
+               size: tuple[int, int] | None = None, scale: float = 1) -> bytes:
         """Render one tile, riding out connections a database restart killed.
 
         Mapnik's PostGIS plugin keeps its own pool of connections, one pool
@@ -380,9 +380,9 @@ def get_registry() -> MapRegistry:
 
 def render_tile(theme: str, bbox: BBox, fmt: str, crs: str = DEFAULT_CRS,
                 matrix_set: str = DEFAULT_MATRIX_SET, steps=None,
-                size: tuple[int, int] | None = None, scale: int = 1) -> bytes:
+                size: tuple[int, int] | None = None, scale: float = 1) -> bytes:
     """Render one tile, or a `size` (width, height) image. `bbox` is already in `crs`;
-    `scale` is the pixel ratio (`SCALES`).
+    `scale` is the pixel ratio: `SCALES` for a tile, any factor for a WMS GetMap.
 
     `crs` repoints the Map; `matrix_set` picks which compiled XML to
     repoint. They are two facts, not one: the XML's scale arithmetic

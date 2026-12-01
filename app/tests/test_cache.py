@@ -189,9 +189,13 @@ def test_utm_is_precached_to_eight(tiers):
     assert tiers.tier_for('DE_EPSG_25832_ADV', 9, 2) is tiers.ondemand
 
 
-def test_an_unconfigured_set_falls_back_to_the_default_depth(tiers):
-    assert tiers.tier_for('SOMETHING', 12, 2) is tiers.precache
-    assert tiers.tier_for('SOMETHING', 13, 2) is tiers.ondemand
+def test_a_set_without_a_precache_depth_is_cached_on_demand_only(tiers):
+    """WMTS serves every grid at 2x, the UTM ones too, and only Web Mercator
+    is pre-cached. Its low levels in the pre-cache tier would be written by
+    requests, never seeded, and never emptied by `drop-cache --ondemand`:
+    after an update they would show the old data for good."""
+    assert tiers.tier_for('SOMETHING', 0, 2) is tiers.ondemand
+    assert tiers.tier_for('SOMETHING', 12, 2) is tiers.ondemand
 
 
 def test_a_tile_is_read_from_the_tier_it_was_written_to(tiers):
