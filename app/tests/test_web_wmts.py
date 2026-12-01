@@ -107,23 +107,26 @@ def test_each_set_carries_its_crs_and_every_level(capabilities):
         assert len(levels) == tms.levels
 
 
-def test_the_web_mercator_scale_denominators_are_the_standard_ones(capabilities):
-    """Every WMTS GoogleMapsCompatible table lists these; a client that
-    knows the set compares them."""
+def test_the_web_mercator_scale_denominators_are_half_the_standard_ones(capabilities):
+    """The tiles are 512 px of the standard 256 px tiles' ground, so each
+    level's denominator is half the OGC GoogleMapsCompatible one: with the
+    standard denominator a client would place a 512 px tile over twice its
+    ground."""
     contents = capabilities.find('w:Contents', NS)
     gmc = next(e for e in contents.findall('w:TileMatrixSet', NS)
                if e.find('o:Identifier', NS).text == 'GoogleMapsCompatible')
     levels = gmc.findall('w:TileMatrix', NS)
     assert float(levels[0].find('w:ScaleDenominator', NS).text) == pytest.approx(
-        559_082_264.0287178)
+        559_082_264.0287178 / 2)
     assert float(levels[1].find('w:ScaleDenominator', NS).text) == pytest.approx(
-        279_541_132.0143589)
+        279_541_132.0143589 / 2)
 
 
 def test_a_matrix_declares_its_grid(capabilities):
     contents = capabilities.find('w:Contents', NS)
     first = contents.find('w:TileMatrixSet', NS).findall('w:TileMatrix', NS)[0]
-    assert first.find('w:TileWidth', NS).text == '256'
+    assert first.find('w:TileWidth', NS).text == '512'
+    assert first.find('w:TileHeight', NS).text == '512'
     assert first.find('w:MatrixWidth', NS).text == '1'     # one tile at level 0
     assert len(first.find('w:TopLeftCorner', NS).text.split()) == 2
 
@@ -243,6 +246,21 @@ def test_the_reprojected_set_serves(served):
     assert len(response.content) > 10_000
 
 
+def test_a_tile_is_the_xyz_2x_tile_of_its_address(served):
+    """512 px as the capabilities declare, and the very `/xyz@2x` tile: the
+    same ground at the same pixel ratio, from the same cache entry."""
+    def png_size(data: bytes) -> tuple[int, int]:
+        return int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big')
+
+    level, col, row = WEB_MERCATOR
+    wmts = served.get(f'/wmts/std/GoogleMapsCompatible/{level}/{col}/{row}.png')
+    xyz = served.get(f'/xyz/std/{level}/{col}/{row}@2x.png')
+    assert png_size(wmts.content) == (512, 512)
+    assert wmts.content == xyz.content
+    utm = served.get('/wmts/std/DE_EPSG_25832_ADV/{}/{}/{}.png'.format(*UTM))
+    assert png_size(utm.content) == (512, 512)
+
+
 def test_the_kvp_binding_serves_the_same_bytes(served):
     level, col, row = WEB_MERCATOR
     rest = served.get(f'/wmts/std/GoogleMapsCompatible/{level}/{col}/{row}.png')
@@ -353,9 +371,11 @@ def test_the_reprojected_tile_comes_from_the_reprojected_xml(served, db, small):
     for level in (6, 7, 8):
         for col, row in tms.tiles_in(level, extent):
             bbox = tms.bbox(level, col, row)
-            correct = core.render_tile('default_std', bbox, 'png', tms.crs, tms.identifier)
+            # At the pixel ratio WMTS serves (`wmts.SCALE`).
+            correct = core.render_tile('default_std', bbox, 'png', tms.crs, tms.identifier,
+                                       scale=wmts.SCALE)
             other = core.render_tile('default_std', bbox, 'png', tms.crs,
-                                     'GoogleMapsCompatible')
+                                     'GoogleMapsCompatible', scale=wmts.SCALE)
             if correct != other:
                 response = served.get(f'/wmts/std/DE_EPSG_25832_ADV/{level}/{col}/{row}.png')
                 assert response.status_code == 200

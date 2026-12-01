@@ -157,6 +157,49 @@ def test_a_tile_after_a_map_is_tile_sized_again(served, db, small):
         assert png_size(data) == (core.TILE_SIZE, core.TILE_SIZE)
 
 
+@pytest.mark.parametrize('param', [
+    {'DPI': None}, {'MAP_RESOLUTION': None}, {'FORMAT_OPTIONS': 'antialias:full;dpi:{}'},
+])
+def test_a_dpi_renders_at_that_pixel_ratio(served, param):
+    """At twice the standardized pixel's 90.7 dpi a GetMap over a tile's
+    ground at 512 px is that tile's `@2x`: strokes, fonts and icons twice the
+    pixels, the content of the tile's zoom. Each client names the DPI its own
+    way: QGIS DPI, MapServer MAP_RESOLUTION, GeoServer FORMAT_OPTIONS."""
+    from renderer import matrix
+
+    dpi = repr(2 * wms.STANDARD_DPI)
+    name, value = next(iter(param.items()))
+    bbox = matrix.load()['GoogleMapsCompatible'].bbox(14, 8624, 5749)
+    sharp = get_map(served, 'EPSG:3857', bbox, width=512, height=512,
+                    **{name: value.format(dpi) if value else dpi})
+    assert sharp.status_code == 200, sharp.text
+    assert sharp.content == served.get('/xyz/std/14/8624/5749@2x.png').content
+    plain = get_map(served, 'EPSG:3857', bbox, width=512, height=512)
+    assert plain.content != sharp.content
+
+
+@pytest.mark.parametrize('params, scale', [
+    ({}, 1.0),
+    ({'dpi': '181.42857142857142'}, 2.0),
+    ({'map_resolution': '96'}, 96 / (0.0254 / 0.00028)),
+    ({'format_options': 'dpi:181.42857142857142'}, 2.0),
+    ({'format_options': 'antialias:full'}, 1.0),
+    ({'dpi': '181.42857142857142', 'format_options': 'dpi:90'}, 2.0),
+])
+def test_the_dpi_parameters_give_the_scale(params, scale):
+    assert wms.scale_from(params) == pytest.approx(scale)
+
+
+@pytest.mark.parametrize('dpi', ['ten', '30', '400'])
+def test_a_dpi_outside_the_bounds_is_refused(dpi):
+    """Below, strokes and fonts thin out to nothing; above, a map is all
+    labels -- and a nonsense value would be rendered rather than refused."""
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as caught:
+        wms.scale_from({'dpi': dpi})
+    assert caught.value.status_code == 400
+
+
 def test_parameter_names_are_case_insensitive(served):
     response = served.get('/wms?service=WMS&request=GetMap&layers=std&styles=&crs=EPSG:3857'
                           '&bbox=1059000,5960000,1061000,5962000&width=64&height=64')

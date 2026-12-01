@@ -82,7 +82,7 @@ All commands run on the server, in `/opt/gbd-geoservices/v0.3`.
 | `./manage.sh compile-styles` | recompile the map styles (the app also does this at every start) |
 | `./manage.sh init-elevation` | download the missing elevation tiles (`elevation_tiles`) and draw the contour lines once; the next import of an area takes its share |
 
-**Updating the data.** An import writes a new copy of the data beside the one being served; the served one is untouched until the next `reload`. `setup.sh` installs a cron job (`/etc/cron.d/gbd-geoservices-v03`) that runs `./manage.sh update` for `serve_area` on Fridays at 23:00 (the server's time, UTC) and appends to `data/cron.log`. For `de` with the 48 themes of 8 palettes and 6 details and the three grids, the import takes 7.5 hours, then the pre-cache runs, rendered theme after theme by `map_pool_size` workers. Only the 512 px `@2x` Web Mercator tiles are cached and pre-cached; a 1x tile (and so every WMTS tile) is rendered on every request. The pre-cache time grows with the themes served (`serve_palettes`, `serve_details`) and four-fold per level of depth. An import downloads the Geofabrik extract again only when Geofabrik's is newer (its `Last-Modified`) and otherwise reuses the one in `data/downloads/`; `GET /health/data` shows the date of the data served.
+**Updating the data.** An import writes a new copy of the data beside the one being served; the served one is untouched until the next `reload`. `setup.sh` installs a cron job (`/etc/cron.d/gbd-geoservices-v03`) that runs `./manage.sh update` for `serve_area` on Fridays at 23:00 (the server's time, UTC) and appends to `data/cron.log`. For `de` with the 48 themes of 8 palettes and 6 details and the three grids, the import takes 7.5 hours, then the pre-cache runs, rendered theme after theme by `map_pool_size` workers. Only 512 px tiles are cached -- `/xyz` `@2x` and every WMTS tile -- and only the Web Mercator ones are pre-cached; the UTM grids' WMTS tiles are cached when first asked for, and an update empties them. A 1x `/xyz` tile and a WMS map are rendered on every request. The pre-cache time grows with the themes served (`serve_palettes`, `serve_details`) and four-fold per level of depth. An import downloads the Geofabrik extract again only when Geofabrik's is newer (its `Last-Modified`) and otherwise reuses the one in `data/downloads/`; `GET /health/data` shows the date of the data served.
 
 The two newest complete imports of an area are kept, and the one the running app serves, however old. Only one import runs at a time. At its end, an import logs the counts that moved against the previous one (`against <schema>: ...` in `data/import.log`); a class that vanished there is worth a look before the reload. `update` empties the tile cache and pre-caches again; after an `import` and `reload` by hand the cache is kept until `drop-cache` (and `pre-cache`).
 
@@ -127,7 +127,7 @@ The daily and monthly figures (`service.daily_stats`, `daily_host`, `data/stats/
 | `max_data_age_days` | `GET /health/data` answers 503 when the served extract is older (default 14) |
 | `serve_palettes`, `serve_details` | which color schemes and levels of detail are served |
 | `serve_grids` | which tile grids are served (`GoogleMapsCompatible`, `DE_EPSG_25832_ADV`, `DE_EPSG_25833_ADV`) |
-| `precache` | per grid, the deepest level `pre-cache` renders (only Web Mercator's 2x tiles are cached) |
+| `precache` | per grid, the deepest level `pre-cache` renders; a grid without one is cached on demand only |
 | `ondemand_cache_max_mb` | size limit of the cache for tiles rendered on request |
 | `map_pool_size` | concurrent renders per theme |
 | `wms_max_px` | the largest WMS map, per side |
@@ -174,10 +174,10 @@ Map tiles need a key with the `tiles` scope. A theme is a color scheme (`default
 | `GET /xyz/{theme}/{z}/{x}/{y}.{format}` | a tile in Web Mercator, the usual `{z}/{x}/{y}` scheme of web maps; `format` is `png` or `jpg` |
 | `GET /xyz/{theme}/{z}/{x}/{y}@2x.{format}` | the same tile at 512 px, for high-resolution screens |
 | `GET /wmts?SERVICE=WMTS&REQUEST=GetCapabilities&key=...` | the WMTS capabilities: add this URL to QGIS or any other WMTS client |
-| `GET /wmts/{theme}/{grid}/{level}/{col}/{row}.{format}` | a tile in any served grid (`GoogleMapsCompatible`, `DE_EPSG_25832_ADV`, `DE_EPSG_25833_ADV`), as the capabilities advertise it |
+| `GET /wmts/{theme}/{grid}/{level}/{col}/{row}.{format}` | a 512 px tile in any served grid (`GoogleMapsCompatible`, `DE_EPSG_25832_ADV`, `DE_EPSG_25833_ADV`), as the capabilities advertise it |
 | `GET /wmts?SERVICE=WMTS&REQUEST=GetTile&...` | the same tile in WMTS key-value form |
 | `GET /wms?SERVICE=WMS&REQUEST=GetCapabilities&key=...` | the WMS capabilities (1.3.0): add this URL to QGIS or any other WMS client |
-| `GET /wms?SERVICE=WMS&REQUEST=GetMap&...` | a map of any bbox and size in EPSG:3857, 4326, 25832 or 25833, one layer per request; rendered on every request, not cached |
+| `GET /wms?SERVICE=WMS&REQUEST=GetMap&...` | a map of any bbox and size in EPSG:3857, 4326, 25832 or 25833, one layer per request; rendered on every request, not cached. `DPI=181` (or `MAP_RESOLUTION`, `FORMAT_OPTIONS=dpi:`) renders it sharp for high-resolution screens |
 
 Every map built from these tiles must show "© OpenStreetMap contributors".
 

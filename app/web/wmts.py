@@ -18,6 +18,13 @@ Three things follow from the renderer:
   it -- otherwise every layer a user adds from it is unauthorised.
 - **each layer's style names its legend** (`LegendURL`, `web/legend.py`),
   in the language of `?lang=` when the capabilities were asked for one.
+- **every tile is 512 px, rendered at 2x** (`SCALE`): the ground of the
+  grid's 256 px tile, as `/xyz@2x` serves it. WMTS has no parameter for a
+  pixel ratio, so the capabilities say it: each TileMatrix declares 512 px
+  and a scale denominator half the 256 px one, which keeps tile size,
+  scale and ground consistent for a client computing one from the others.
+  `GoogleMapsCompatible` keeps its name, so stored URLs still work, though
+  its denominators are no longer the OGC well-known set's.
 
 Per the OGC spec, KVP parameter *names* are case-insensitive, so `layer=`
 and `LAYER=` both work. The *values* are not: a theme is a filename.
@@ -35,6 +42,10 @@ from web import auth, formats, meta, serving
 from web import legend as legend_routes
 
 router = APIRouter(tags=['wmts'], dependencies=[Depends(auth.requires('tiles'))])
+
+#: The pixel ratio of every WMTS tile (module docstring); its Web Mercator
+#: tiles are `/xyz@2x`'s and share their cache.
+SCALE = 2
 
 OWS_NS = 'http://www.opengis.net/ows/1.1'
 WMTS_NS = 'http://www.opengis.net/wmts/1.0'
@@ -110,7 +121,7 @@ def get_tile(request: Request, *, theme: str, matrix_set: str,
     theme = serving.check_theme(theme, schema)
     tms = matrix_set_by_identifier(matrix_set)
     return serving.serve(request, theme=theme, tms=tms, level=level, col=col,
-                         row=row, fmt=canonical, schema=schema)
+                         row=row, fmt=canonical, schema=schema, scale=SCALE)
 
 
 def matrix_sets() -> dict:
@@ -266,11 +277,11 @@ def append_matrix_set(contents, identifier: str, tms) -> None:
         matrix_el = ET.SubElement(element, f'{{{WMTS_NS}}}TileMatrix')
         ET.SubElement(matrix_el, f'{{{OWS_NS}}}Identifier').text = matrix.identifier
         ET.SubElement(matrix_el, f'{{{WMTS_NS}}}ScaleDenominator').text = repr(
-            matrix.scale_denominator)
+            matrix.scale_denominator / SCALE)
         ET.SubElement(matrix_el, f'{{{WMTS_NS}}}TopLeftCorner').text = (
             f'{matrix.top_left[0]} {matrix.top_left[1]}')
-        ET.SubElement(matrix_el, f'{{{WMTS_NS}}}TileWidth').text = str(matrix.tile_width)
-        ET.SubElement(matrix_el, f'{{{WMTS_NS}}}TileHeight').text = str(matrix.tile_height)
+        ET.SubElement(matrix_el, f'{{{WMTS_NS}}}TileWidth').text = str(matrix.tile_width * SCALE)
+        ET.SubElement(matrix_el, f'{{{WMTS_NS}}}TileHeight').text = str(matrix.tile_height * SCALE)
         ET.SubElement(matrix_el, f'{{{WMTS_NS}}}MatrixWidth').text = str(matrix.matrix_width)
         ET.SubElement(matrix_el, f'{{{WMTS_NS}}}MatrixHeight').text = str(matrix.matrix_height)
 
