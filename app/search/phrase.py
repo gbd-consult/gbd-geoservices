@@ -607,16 +607,10 @@ def _run(conn, statement, rule: Rule, reading: Reading, req, w: rank.Weights) ->
         return []
     sql = statement(rank.build_sql(compiled.plan, compiled.req, count_only=False))
     params = rank.base_params(compiled.plan, compiled.req, w)
-    if compiled.relax:
-        return rank.execute_with_relaxation(conn, sql, params, w, trgm, word, page=0)
     if rule.like:
+        # The fuzzy name search's two-typo candidates are trigram ones.
         rank.set_thresholds(conn, trgm, word)
-    rows = conn.execute(sql, {**params, 'min_score': compiled.min_score}).fetchall()
-    if rule.like and rows:
-        # Strict, so cut relative to the best row as well (parameters.yaml).
-        floor = w.phrase_strict_best_share * max(row['match'] for row in rows)
-        rows = [row for row in rows if row['match'] >= floor]
-    return rows
+    return conn.execute(sql, {**params, 'min_score': compiled.min_score}).fetchall()
 
 
 def merge(runs: list[Run], limit: int, offset: int) -> tuple[list, int]:

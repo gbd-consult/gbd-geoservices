@@ -279,10 +279,10 @@ def test_a_name_near_a_place_without_a_border():
 
 
 def test_nothing_beyond_the_radius_of_a_place_without_a_border():
-    """No Landstrasse lies near Gaflei: only the fuzzy whole-query step,
-    which ignores the place, finds one; above its relevance, nothing."""
-    assert found(find('Landstrasse Gaflei', limit=50)) == ['name_like_text']
-    assert not find('Landstrasse Gaflei', limit=50, relevance=21)['results']['features']
+    """No Landstrasse lies near Gaflei, and the fuzzy whole-query step wants
+    every word of the query in the name: nothing."""
+    page = find('Landstrasse Gaflei', limit=50)
+    assert 'name_like_text' in ran(page) and found(page) == []
 
 
 def test_a_category_near_a_place_without_a_border():
@@ -314,8 +314,10 @@ def test_a_category_on_a_street_in_a_place():
 
 
 def test_a_category_and_a_name_fragment():
+    """"La Piazza" has the word; "Pizza e Pinsa" only sounds like it, and
+    comes after."""
     page = find('restaurant piazza')
-    assert found(page) == ['category_name_like'] and names(page) == ['La Piazza']
+    assert found(page) == ['category_name_like'] and names(page)[0] == 'La Piazza'
 
 
 def test_a_category_and_a_name_fragment_in_a_place():
@@ -330,20 +332,12 @@ def test_a_name_fragment_in_a_place():
     assert all('Städtle' in name for name in names(page))
 
 
-def test_a_strict_fragment_rule_drops_rows_far_below_its_best(monkeypatch):
-    """The bus stop "Balzers Schlossweg" matches "Schlosweg Balzers" at
-    0.65 of the street; a share above that drops it, which no floor can
-    without dropping a lone weak hit elsewhere."""
-    from dataclasses import replace
-
-    from search import rank
-    for share, stop in ((0.0, True), (0.9, False)):
-        monkeypatch.setattr(rank, '_weights', replace(rank.weights(), phrase_strict_best_share=share))
-        api.clear_cache()
-        page = find('Schlosweg Balzers')
-        assert found(page) == ['name_like_in_place']
-        assert ('Balzers Schlossweg' in names(page)) == stop, share
-        assert 'Schlossweg' in names(page)
+def test_a_fragment_rule_puts_the_name_the_query_accounts_for_first():
+    """The bus stop "Balzers Schlossweg" holds the misspelt word as much as
+    the street does, but the query accounts for all of the street's name."""
+    page = find('Schlosweg Balzers')
+    assert found(page) == ['name_like_in_place']
+    assert names(page).index('Schlossweg') < names(page).index('Balzers Schlossweg')
 
 
 def test_a_typo_falls_to_the_fuzzy_step():

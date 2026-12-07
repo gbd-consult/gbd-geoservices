@@ -242,7 +242,7 @@ def merge_streets(conn, schema: str, classifier) -> int:
             select c.component, e.search_name,
                    array_agg(distinct e.osm_id) ids,
                    min(e.name) name, min(e.phon_name) phon_name,
-                   min(e.phon_words) phon_words,
+                   min(e.words) words,
                    (array_agg(e.category order by w.importance desc nulls last, e.rank desc,
                               e.class, e.category, e.osm_id))[1] category,
                    (array_agg(e.class order by w.importance desc nulls last, e.rank desc,
@@ -255,11 +255,11 @@ def merge_streets(conn, schema: str, classifier) -> int:
             group by c.component, e.search_name
         )
         insert into {target}
-            (osm_ids, name, search_name, search_text, phon_name, phon_words, search_city,
+            (osm_ids, name, search_name, search_text, phon_name, words, search_city,
              categories, category, importance, class,
              addr_street, addr_housenumber, addr_postcode, addr_city,
              geom_point, geom_line, geom_polygon, geom_center, tags)
-        select m.ids, m.name, m.search_name, m.search_name, m.phon_name, m.phon_words, null,
+        select m.ids, m.name, m.search_name, m.search_name, m.phon_name, m.words, null,
                coalesce(x.categories, '{{}}'), m.category, x.importance, m.class,
                null, null, null, null,
                null, m.geom, null,
@@ -288,7 +288,7 @@ def resolve_id_object(conn, schema: str) -> int:
 
 def build_dictionaries(conn, schema: str, classifier, languages,
                        street_classes) -> dict[str, int]:
-    """osm_street, osm_place_name and osm_category_term.
+    """osm_street, osm_place_name, osm_category_term and the word tables.
 
     Street matching runs against the small distinct-name table rather than
     the main one; the term dictionary is what lets the phrase
@@ -349,7 +349,50 @@ def build_dictionaries(conn, schema: str, classifier, languages,
             copy.write(f'{term}\t{category}\t{phonetic}\t{language}\n')
     counts['osm_category_term'] = len(rows)
     conn.commit()
+    counts.update(build_words(conn, schema))
     return counts
+
+
+#: Words read and written per round trip by `build_words`.
+_WORD_BATCH = 50_000
+
+
+def build_words(conn, schema: str) -> dict[str, int]:
+    """osm_search_word and osm_search_word_deletion, from the objects' `words`.
+
+    The phonetic code is computed here in Python, with the function the query
+    codes its words with, so neither side needs it in SQL. Streamed through a
+    named cursor: on de the distinct words are millions.
+    """
+    from lib import text as text_module
+    from search import rank
+
+    words = _table(schema, 'osm_search_word')
+    count = 0
+    # A named cursor lives in a transaction; on an autocommit connection this opens one.
+    with conn.transaction(), conn.cursor(name='search_words') as cursor:
+        cursor.execute(sql.SQL("""
+            select word, count(*) from {objects}, unnest(words) word
+            where word <> '' group by word
+        """).format(objects=_table(schema, 'osm_search_object')))
+        while batch := cursor.fetchmany(_WORD_BATCH):
+            with conn.cursor().copy(sql.SQL('copy {} (word, phon, n) from stdin').format(
+                    words)) as copy:
+                for word, n in batch:
+                    phon = (text_module.phonetic(word)
+                            if len(word) >= text_module.MIN_PHONETIC_WORD else None)
+                    copy.write_row((word, phon or None, n))
+            count += len(batch)
+
+    deletions = conn.execute(sql.SQL("""
+        insert into {deletions} (variant, pos, word)
+        select overlay(word placing '' from pos for 1), pos, word
+        from {words}, generate_series(1, length(word)) pos
+        where length(word) >= %(min_length)s
+    """).format(deletions=_table(schema, 'osm_search_word_deletion'), words=words),
+        {'min_length': rank.weights().fuzzy.min_typo_word}).rowcount
+    conn.commit()
+    return {'osm_search_word': count, 'osm_search_word_deletion': deletions}
 
 
 def _terms(classifier, node_id: str, language: str) -> list[str]:

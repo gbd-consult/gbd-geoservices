@@ -24,16 +24,12 @@ LIKE` contributes the fuzzy name search's own probes (`name.fuzzy_plan`),
 each on its own index, and the rule's candidate probes are those, one per
 LIKE alternative, each ANDed with the rule's other clauses; an OR among
 the other atoms stays an OR inside the probe. Not a probe per combination:
-each LIKE probe is a trigram index scan, "restaurant wilstedt" 160 ms of
-one on de, and repeating it for every alternative of the place
-beside it cost 1.8 s. The LIKE rule scores by the fuzzy name search's
+each LIKE probe is index scans of its own, and repeating them for every
+alternative of the place beside it multiplies them. The LIKE rule scores by the fuzzy name search's
 score; every other rule like the name mode, importance and view.
 
-A LIKE rule with anything else in it runs strict, at
-`ranking.phrase_strict_min_score` and `phrase_strict_best_share` of its best
-row (`phrase._run`): relaxed, "hauptstrasse" in Bargteheide
-matched every other "...strasse" there. A LIKE rule on its own (`name LIKE
-query.text`) runs the relaxation cascade.
+A LIKE rule's rows come out by the fuzzy name search's tiers: exact words,
+then sound, then typos (`name.fuzzy_plan`).
 
 Rules whose atoms are all `address.*` run on the address table, through the
 address mode's matcher (`address.build_sql`).
@@ -248,7 +244,6 @@ class Compiled:
     plan: rank.Plan
     req: object
     min_score: float
-    relax: bool = False
 
 
 # --- the grammar ---------------------------------------------------------
@@ -395,10 +390,10 @@ def compile_rule(rule: Rule, reading: Reading, req, limit: int,
         for atom in clause:
             if atom.op == 'LIKE':
                 value = reading.text if atom.part == 'text' else reading.name
-                like_plan = name_mode.fuzzy_plan(plan_req.for_rule(text=value),
-                                                 narrowed=len(rule.clauses) > 1)
+                like_plan = name_mode.fuzzy_plan(plan_req.for_rule(text=value))
                 alternatives += like_plan.probes
                 params.update(like_plan.params)
+                ctes += like_plan.ctes
             elif atom == Atom('location', 'NEAR', 'location'):
                 # An order, not a condition: the nearest first, inside
                 # whatever view the request itself carries.
@@ -420,13 +415,7 @@ def compile_rule(rule: Rule, reading: Reading, req, limit: int,
         # centre out -- unless the request has a point of its own.
         plan_req = plan_req.for_rule(near=reading.place.centre)
 
-    if like_plan is not None:
-        score = like_plan.score
-        strict = len(rule.clauses) > 1
-        min_score = w.phrase_strict_min_score if strict else w.min_score
-        return Compiled(rank.Plan(probes=probes, score=score, params=params, ctes=tuple(ctes)),
-                        plan_req, min_score, relax=not strict)
-    score = f'1.0 + {rank.inside_view_term(req.spatial)}'
+    score = like_plan.score if like_plan else f'1.0 + {rank.inside_view_term(req.spatial)}'
     return Compiled(rank.Plan(probes=probes, score=score, params=params, ctes=tuple(ctes)),
                     plan_req, w.min_score)
 

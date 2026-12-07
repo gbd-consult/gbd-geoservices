@@ -1,27 +1,18 @@
-"""The ranking engine: scoring expressions, thresholds, the relaxation cascade.
+"""The ranking engine: the statement builder every object query goes through,
+the weights, spatial terms, ordering, the response cache.
 
-Three independent channels, combined into one score, because a user who
-mistypes fails each of them differently:
-
-1. **Letter similarity** (pg_trgm `similarity`). Transposed, doubled or
-   dropped letters -- "Koenigsalle" still finds "Königsallee".
-2. **Word similarity** (pg_trgm `<%`). A query that is a *fragment* of the
-   stored text rather than a misspelling of the whole of it. Plain
-   similarity punishes length differences badly enough that "Rathaus"
-   scores ~0.25 against "rathaus marktplatz duesseldorf"; word similarity
-   scores it 1.0.
-3. **Phonetics** (Kölner Phonetik, precomputed at import). What the other
-   two are worst at, where the user wrote what the word sounds like:
-   trigram similarity of "Meyer"/"Maier" is 0.09, both reduce to the same
-   code.
+A mode reduces itself to a `Plan` -- candidate probes and a score
+expression -- and `build_sql` makes it one statement. What a name match is
+worth is the mode's business (search/name.py for the fuzzy name search);
+here is what all of them share.
 
 **The weights are bound, not interpolated.** A weight written into the SQL
-text as `0.40 * similarity(...)` lets `parameters.yaml` and the running
-query disagree with nothing to say so. They are `%(w_*)s` parameters
-here, read from `model/parameters.yaml`, which is then the only place a
-weight exists. psycopg binds client-side, so the value still reaches the
-server as a literal and the plan is the same one; the gain is
-configuration, not plan reuse.
+text as `10 * tier` lets `parameters.yaml` and the running query disagree
+with nothing to say so. They are `%(w_*)s` parameters here, read from
+`model/parameters.yaml`, which is then the only place a weight exists.
+psycopg binds client-side, so the value still reaches the server as a
+literal and the plan is the same one; the gain is configuration, not plan
+reuse.
 
 **Distance goes through `geography`.** `geom_center <-> :pt` on a 4326
 geometry returns *degrees*, and at 54° N a degree of longitude is 0.59 of
@@ -48,53 +39,49 @@ import yaml
 
 
 @dataclass(frozen=True, slots=True)
+class Fuzzy:
+    """`ranking.fuzzy`: the fuzzy name search's tiers and candidates."""
+
+    tier_weight: float
+    cost_weight: float
+    extra_word_weight: float
+    penalty_cap: float
+    candidates_per_word: int
+    sound_max_distance: float
+    min_typo_word: int
+    two_typos_from: int
+    min_prefix: int
+
+    @classmethod
+    def from_dict(cls, values: dict) -> Fuzzy:
+        counts = ('candidates_per_word', 'min_typo_word', 'two_typos_from', 'min_prefix')
+        return cls(**{key: (int if key in counts else float)(value)
+                      for key, value in values.items()})
+
+
+@dataclass(frozen=True, slots=True)
 class Weights:
     """`ranking` from model/parameters.yaml, as the query binds it."""
 
-    # name mode
-    similarity: float
-    word_similarity: float
-    phonetic: float
-    phonetic_word_share: float
-    exact_bonus: float
-    prefix_bonus: float
-    # shared
+    fuzzy: Fuzzy
     min_score: float
-    relaxed_min_score: float
-    relaxed_trgm_threshold: float
-    relaxed_word_threshold: float
     trgm_range: tuple[float, float]
     word_offset: float
     word_range: tuple[float, float]
-    phrase_strict_min_score: float
-    phrase_strict_best_share: float
     phrase_correct_min_similarity: float
-    phonetic_word_limit: int
     inside_view_bonus: float
     importance_weight: float
     relevance: dict
 
     @classmethod
     def from_dict(cls, values: dict) -> Weights:
-        name = values['name']
         return cls(
-            similarity=float(name['similarity']),
-            word_similarity=float(name['word_similarity']),
-            phonetic=float(name['phonetic']),
-            phonetic_word_share=float(name['phonetic_word_share']),
-            exact_bonus=float(name['exact_bonus']),
-            prefix_bonus=float(name['prefix_bonus']),
+            fuzzy=Fuzzy.from_dict(values['fuzzy']),
             min_score=float(values['min_score']),
-            relaxed_min_score=float(values['relaxed_min_score']),
-            relaxed_trgm_threshold=float(values['relaxed_trgm_threshold']),
-            relaxed_word_threshold=float(values['relaxed_word_threshold']),
             trgm_range=tuple(float(v) for v in values['trgm_range']),
             word_offset=float(values['word_offset']),
             word_range=tuple(float(v) for v in values['word_range']),
-            phrase_strict_min_score=float(values['phrase_strict_min_score']),
-            phrase_strict_best_share=float(values['phrase_strict_best_share']),
             phrase_correct_min_similarity=float(values['phrase_correct_min_similarity']),
-            phonetic_word_limit=int(values['phonetic_word_limit']),
             inside_view_bonus=float(values['inside_view_bonus']),
             importance_weight=float(values['importance_weight']),
             relevance={key: int(value) for key, value in values['relevance'].items()},
@@ -103,12 +90,10 @@ class Weights:
     def params(self) -> dict:
         """The weights as bind parameters, for any query that scores."""
         return {
-            'w_similarity': self.similarity,
-            'w_word_similarity': self.word_similarity,
-            'w_phonetic': self.phonetic,
-            'w_phonetic_word': self.phonetic_word_share,
-            'w_exact': self.exact_bonus,
-            'w_prefix': self.prefix_bonus,
+            'w_tier': self.fuzzy.tier_weight,
+            'w_cost': self.fuzzy.cost_weight,
+            'w_extra_word': self.fuzzy.extra_word_weight,
+            'w_penalty_cap': self.fuzzy.penalty_cap,
             'w_inside': self.inside_view_bonus,
             'w_importance': self.importance_weight,
             **{f'rel_{key}': value for key, value in self.relevance.items()},
@@ -169,34 +154,6 @@ def set_thresholds(conn, trgm: float, word: float) -> None:
 
 # --- score expressions ---------------------------------------------------
 
-def phonetic_term(column: str, words: str, param: str, enabled: bool) -> str:
-    """The phonetic channel: the best match against any of the query's codes.
-
-    The whole name sounding like the query or a word of it (`column`, one
-    of `param`'s codes) scores 1.0 outright rather than going through
-    similarity(): equal codes are the strongest signal this channel has,
-    and trigram similarity understates it badly on strings this short
-    ("0678" vs "0687" scores 0.25 despite being a near miss). A word of the
-    name sounding like one of the query (`words`, the row's
-    `text.phonetic_tokens`) scores `ranking.name.phonetic_word_share`:
-    weaker, since the rest of the name is unaccounted for -- at 1.0
-    "Heide (Holstein)" went ahead of "Holstendamm" for "holsten". Otherwise
-    the best similarity of the whole name's code to any of the query's.
-
-    Code against code, word by word, is what lets a query name two things
-    at once ("Rathaus Neuss") match a row named only one of them, and
-    "Meyer" a row named "Bäckerei Maier".
-    """
-    if not enabled:
-        return '0.0'
-    return f"""(CASE WHEN {column} = ANY(cast({param} as text[])) THEN 1.0
-            WHEN {words} && cast({param} as text[]) THEN %(w_phonetic_word)s::real
-            ELSE COALESCE((
-            SELECT max(similarity({column}, code))
-            FROM unnest(cast({param} as text[])) AS code
-        ), 0.0) END)"""
-
-
 #: The row's importance (0-100) scaled into the score. A row without a
 #: category has none and adds nothing. Added by `build_sql` to every plan's
 #: score, after `min_score` has been applied: the floors judge how well the
@@ -217,27 +174,6 @@ def inside_view_term(spatial: bool) -> str:
     return (f"(CASE WHEN o.geom_center && {VIEW} "
             f"AND ST_Contains({VIEW}, o.geom_center) "
             "THEN %(w_inside)s::real ELSE 0.0 END)")
-
-
-def name_score(*, has_phonetic: bool, spatial: bool) -> str:
-    """The name formula, weights bound.
-
-    `search_name` for whole-name similarity and `search_text` for the word
-    channel: search_text carries the row's city too, which is context worth
-    scoring but would match every row in a city if it were the whole
-    channel.
-    """
-    phonetic = phonetic_term('o.phon_name', 'o.phon_words', '%(q_phon_tokens)s', has_phonetic)
-    return f"""
-          %(w_similarity)s::real * similarity(o.search_name, %(q_name)s)
-        + %(w_word_similarity)s::real * GREATEST(
-              word_similarity(%(q_name)s, o.search_text),
-              word_similarity(o.search_name, %(q_name)s))
-        + %(w_phonetic)s::real * {phonetic}
-        + (CASE WHEN o.search_name = %(q_name)s THEN %(w_exact)s::real ELSE 0.0 END)
-        + (CASE WHEN o.search_name LIKE %(q_prefix)s THEN %(w_prefix)s::real ELSE 0.0 END)
-        + {inside_view_term(spatial)}
-    """
 
 
 # --- spatial -------------------------------------------------------------
@@ -337,26 +273,6 @@ def order_by(sort: str | None, *, has_distance: bool) -> str:
 
 # --- execution -----------------------------------------------------------
 
-def execute_with_relaxation(conn, sql: str, params: dict, w: Weights,
-                            trgm: float, word: float, *, page: int):
-    """Run the strict pass, and only if it found nothing, one relaxed retry.
-
-    The retry is skipped for pages past the first: an empty page 3 means
-    the result set ran out, not that the thresholds were too strict, and
-    re-running the whole query at a lower threshold there would return a
-    page of rows that do not follow from page 2.
-    """
-    params = {**params, 'min_score': w.min_score}
-    set_thresholds(conn, trgm, word)
-    rows = conn.execute(sql, params).fetchall()
-    if rows or page != 0:
-        return rows
-
-    set_thresholds(conn, w.relaxed_trgm_threshold, w.relaxed_word_threshold)
-    params['min_score'] = w.relaxed_min_score
-    return conn.execute(sql, params).fetchall()
-
-
 # --- the response cache --------------------------------------------------
 
 class ResultCache:
@@ -414,11 +330,8 @@ class ResultCache:
 class Plan:
     """One search mode reduced to what the statement builder needs.
 
-    `probes` are the candidate lookups, unioned: one per matching channel,
-    so a row the letter channel misses entirely -- the phonetic
-    misspellings -- can still be found by another. Scoring then re-weighs
-    every channel over the union, which is why a row that entered on one
-    probe can still outrank one that entered on all of them.
+    `probes` are the candidate lookups, unioned, each on an index of its
+    own; `score` then scores every row of the union.
 
     An empty `probes` is a request nothing can answer (a name of pure
     punctuation, say). It means "return nothing" rather than "scan the
@@ -438,11 +351,11 @@ class Plan:
 def build_sql(plan: Plan, req, *, count_only: bool) -> str:
     """Assemble the single statement a request runs.
 
-    One statement, not one per channel: the probes are CTE branches, the
+    One statement, not one per probe: the probes are CTE branches, the
     scoring joins back to the table once, and `count(*) OVER ()` yields the
-    total in the same pass as the page. A query per channel would multiply
-    the round trips by three for no gain, since the union has to be
-    materialised before anything can be scored anyway.
+    total in the same pass as the page. A query per probe would multiply
+    the round trips for no gain, since the union has to be materialised
+    before anything can be scored anyway.
 
     `{objects}` is left for the caller to fill with a schema-qualified
     identifier; it is the one part of this that cannot be a bind
@@ -521,9 +434,8 @@ def build_sql(plan: Plan, req, *, count_only: bool) -> str:
 def base_params(plan: Plan, req, w: Weights) -> dict:
     """Everything the statement binds, except `min_score`.
 
-    `min_score` is left out because the relaxation cascade sets it twice,
-    and a caller that built it in here once would silently run the strict
-    value on the relaxed pass.
+    `min_score` is left out because it is the caller's: a rule's floor is
+    not the name mode's.
     """
     params = {**w.params(), **plan.params, **area_params(req.bbox, req.area)}
     params['limit'] = req.limit

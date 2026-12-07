@@ -22,7 +22,7 @@ CORPUS = DATA / 'names_sh.txt'
 EXPECTED = DATA / 'text_expected.json'
 
 #: Every public name in the module.
-FUNCTIONS = ['normalize', 'expand_street', 'phonetic', 'phonetic_tokens',
+FUNCTIONS = ['normalize', 'expand_street', 'phonetic', 'name_words',
              'extract_housenumber']
 
 #: The inputs that are not names: the shapes the module's own comments say

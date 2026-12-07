@@ -9,10 +9,10 @@ folded to "muenchen" never finds a row still stored as "München").
 
 Two normalizations are produced, for two different failure modes:
 
-* **Letter form** (`normalize`) feeds trigram similarity, which is what
-  catches ordinary typos -- transpositions, doubled or dropped letters.
+* **Letter form** (`normalize`, split by `name_words`) is what exact words
+  and typos -- transposed, doubled or dropped letters -- are compared on.
 * **Phonetic form** (`phonetic`) feeds a second, independent comparison
-  that catches misspellings trigrams are bad at, where the user wrote what
+  that catches misspellings letters are bad at, where the user wrote what
   the word *sounds* like: "Schmitt"/"Schmidt", "Maier"/"Meyer",
   "Kaufhaus"/"Caufhaus". Trigram similarity of "Meyer"/"Maier" is 0.09 --
   effectively a non-match -- while both reduce to the same Kölner
@@ -142,41 +142,29 @@ def phonetic(value: str | None) -> str:
     return koelner_phonetik(normalize(value).replace(' ', ''))
 
 
-#: Words shorter than this get no code of their own in `phonetic_tokens`:
-#: "am", "der", "St" code to one or two digits that half the names share,
-#: and a probe on them would match half the table.
+#: Words shorter than this have no phonetic code in the fuzzy name search:
+#: "am", "der", "St" code to one or two digits that half the words share,
+#: and sounding alike would then mean nothing.
 MIN_PHONETIC_WORD = 4
 
 
-def phonetic_tokens(value: str | None) -> list[str]:
-    """The phonetic codes of a name or a query: the whole string joined, and
-    each word of at least `MIN_PHONETIC_WORD` letters.
+def name_words(value: str | None) -> list[str]:
+    """The words of a name or a query, as the fuzzy name search matches them:
+    `expand_street`'s words, each once, and for more than one word the whole
+    joined as one more.
 
-    Both sides use it -- the importer stores a row's as `phon_words`, the
-    query probes them with `&&` -- so a word sounding like a word of the
-    other side is a match. One code for the whole string is too blunt:
-    "Bäckerei Maier" codes as 14767 and "Meyer" as 67, so the bakery was
-    never found by sound, and "Rathaus Neuss" matched neither a row named
-    "Rathaus" nor one named "Neuss". The joined code still handles the
-    compound split one way and typed the other ("Haupt Strasse").
-
-    Deduplicated and empty-code-free, so the array can go straight into an
-    `&&` probe.
+    Both sides use it -- the importer stores a row's as `words`, the query
+    matches its own against them -- so a compound written closed on one side
+    and open on the other ("Hauptstrasse", "Haupt Strasse") still meets as
+    the joined word.
     """
-    normalized = normalize(value)
-    if not normalized:
+    expanded = expand_street(value)
+    if not expanded:
         return []
-
-    words = normalized.split(' ')
-    codes = [koelner_phonetik(normalized.replace(' ', ''))]
+    words = list(dict.fromkeys(expanded.split(' ')))
     if len(words) > 1:
-        codes += [koelner_phonetik(word) for word in words if len(word) >= MIN_PHONETIC_WORD]
-
-    seen: list[str] = []
-    for code in codes:
-        if code and code not in seen:
-            seen.append(code)
-    return seen
+        words.append(expanded.replace(' ', ''))
+    return words
 
 
 def koelner_phonetik(word: str) -> str:

@@ -191,7 +191,7 @@ def search_row(osm_id: int, result: Result, params: Params, tags: Mapping[str, s
     return (
         [osm_id], name, text.expand_street(name),
         join_unique(name, street, housenumber, postcode, city),
-        text.phonetic(name), text.phonetic_tokens(name), text.normalize(city),
+        text.phonetic(name), text.name_words(name), text.normalize(city),
         list(result.categories), result.category, result.importance, result.cls,
         street, housenumber, postcode, city,
         point, line, polygon, centre,
@@ -229,7 +229,7 @@ def street_ends_row(osm_id: int, result: Result, params: Params, tags: Mapping[s
     name = tags['name']
     search_name = text.expand_street(name)
     return (osm_id, name, search_name, text.phonetic(search_name),
-            text.phonetic_tokens(search_name), result.cls, result.category,
+            text.name_words(search_name), result.cls, result.category,
             params.rank(result.cls), first_node, last_node)
 
 

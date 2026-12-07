@@ -124,7 +124,7 @@ def add_way(db, schema, params, osm_id, cls, category, n1, n2, name='Kölner Str
                (osm_id, cls, name))
     db.execute(f'insert into {schema}._street_ends values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)',
                (osm_id, name, search_name, text.phonetic(search_name),
-                text.phonetic_tokens(search_name), cls, category, params.rank(cls), n1, n2))
+                text.name_words(search_name), cls, category, params.rank(cls), n1, n2))
 
 
 def merge(schema, classifier) -> int:

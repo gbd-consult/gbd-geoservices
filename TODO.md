@@ -76,7 +76,7 @@ Each section is sorted by importance, most important first. Items are numbered a
 58. **"Restaurant Maxim Kiel"** -- no Maxim in Kiel -- falls to `name_like_in_place` and returns restaurants called "... Restaurant".
 59. **House-number ranges match their first number only**: "25-27" is stored as 25.
 60. **POIs without `addr:*` inside an addressed building** are not linked to it, so the address mode returns a bare address.
-61. **A category word matches names that carry it**: with no restaurant "Maksim" in Kiel, "Restaurant Maksim Kiel" returns "IKEA Restaurant", "Citti-Restaurant" (`name_like_in_place`, 0.51-0.55), equally weak, so `phrase_strict_best_share` keeps them all.
+61. **A category word matches names that carry it**: with no restaurant "Maksim" in Kiel, "Restaurant Maksim Kiel" returned "IKEA Restaurant", "Citti-Restaurant" (`name_like_in_place`). To check on `de_sh` again: the fuzzy name search wants every word of the name part in the name.
 62. **The tail on `de`**: "Restaurant Wilstedt Siedlung", "Apotheke Königsallee Düsseldorf", "Restaurant Maxim Köln", "Restaurant" with no view take 0.8-1.9 s warm on the server (`profiles/search_de_20261117.md`; "Restaurant Maxim Köln" is the slowest and misses its expected result), 1.7-59 s cold.
 63. **`near_street_distance_m` (100) and `near_street_group_m` (1 000) are guesses.** "Bäckerei Hauptstraße" near Kiel returns only bakeries whose own address is on some Hauptstraße.
 64. **Point mode**: `limit` cuts the concatenated list, so areas are dropped first, and `total` counts the address's object even when it falls beyond `limit`.

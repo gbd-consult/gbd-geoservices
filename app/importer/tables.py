@@ -243,7 +243,7 @@ OSM_SEARCH_OBJECT = Table('osm_search_object', (
     ('search_name', 'text'),
     ('search_text', 'text'),
     ('phon_name', 'text'),
-    ('phon_words', 'text[]'),                # text.phonetic_tokens: the whole name and each word
+    ('words', 'text[]'),                     # text.name_words: what the fuzzy name search matches
     ('search_city', 'text'),
     ('categories', 'text[] not null'),       # matched leaves plus all ancestors
     ('category', 'text'),                    # the first rule that matched
@@ -274,19 +274,10 @@ OSM_SEARCH_OBJECT = Table('osm_search_object', (
     # `geom_center::geography <-> point` a metre-accurate KNN scan.
     'using gist ((geom_center::geography))',
     'using gin (categories)',
-    # The fuzzy name search's two hot probes are `search_name %% q` and
-    # `q <%% search_name`, which a btree cannot answer. search_text is
-    # deliberately *not* trigram-indexed: nothing probes it, because it
-    # carries each row's city and a probe for a bare city name would match
-    # every row in that city. It is only scored, and scoring runs on rows a
-    # probe already selected.
-    'using gin (search_name gin_trgm_ops)',
-    'using gin (phon_name gin_trgm_ops)',
     'using btree (search_name)',
-    'using btree (phon_name)',
-    # The phonetic probe, `phon_words && query codes`: a word of the name
-    # that sounds like a word of the query.
-    'using gin (phon_words)',
+    # The fuzzy name search's probe, `words && candidate words`, one per
+    # word of the query (search/name.py).
+    'using gin (words)',
     'using btree (category)',
     # `location IN query.place` ANDs `id_places && places` into every text
     # probe. Without this index the place is a filter on the heap: on
@@ -366,8 +357,37 @@ OSM_PLACE_NAME = Table('osm_place_name', (
     'using gin (search_name gin_trgm_ops)',
 ))
 
+#: The distinct words of the search objects' names (`words`), for the fuzzy
+#: name search: a query word is looked up here exactly, by sound and by its
+#: typos, and only the words found go to the GIN of `osm_search_object.words`.
+#: Collated "C" so that a prefix is a btree range (`word >= q AND word < q || '~'`):
+#: the words are `text.normalize`d, [a-z0-9] only.
+OSM_SEARCH_WORD = Table('osm_search_word', (
+    ('word', 'text collate "C" primary key'),
+    ('phon', 'text'),                        # Kölner Phonetik, NULL below text.MIN_PHONETIC_WORD
+    ('n', 'integer not null'),               # names holding it: the commoner of equal candidates first
+), indexes=(
+    'using btree (phon)',
+    # Two typos in a long word: trigrams find the candidates, levenshtein checks them.
+    'using gin (word gin_trgm_ops)',
+))
+
+#: Every word of `osm_search_word` with one letter deleted, at position `pos`
+#: (1-based), for words of `ranking.fuzzy.min_typo_word` letters and more. One
+#: typo is then an equality: a letter the user dropped is the query itself here,
+#: a letter they swapped for another the query's deletion at the same `pos`
+#: (search/name.py). Trigrams cannot do it for short words: "kiel" and "keil"
+#: share one trigram of nine.
+OSM_SEARCH_WORD_DELETION = Table('osm_search_word_deletion', (
+    ('variant', 'text collate "C" not null'),
+    ('pos', 'smallint not null'),
+    ('word', 'text collate "C" not null'),
+), indexes=(
+    'using btree (variant, pos)',
+))
+
 SEARCH_TABLES = (OSM_SEARCH_OBJECT, OSM_SEARCH_ADDRESS, OSM_CATEGORY_TERM, OSM_STREET,
-                 OSM_PLACE_NAME)
+                 OSM_PLACE_NAME, OSM_SEARCH_WORD, OSM_SEARCH_WORD_DELETION)
 
 #: Written by the ways pass, read by the street merge, dropped afterwards.
 #: search_name and phon_name are computed in Python during the pass, which
@@ -377,7 +397,7 @@ STREET_ENDS = Table('_street_ends', (
     ('name', 'text not null'),
     ('search_name', 'text not null'),
     ('phon_name', 'text'),
-    ('phon_words', 'text[]'),
+    ('words', 'text[]'),
     ('class', 'text not null'),
     ('category', 'text'),        # carried so the merged row needs no reclassification
     ('rank', 'smallint not null'),  # z_order's class rank, the tie-break between ways of a street

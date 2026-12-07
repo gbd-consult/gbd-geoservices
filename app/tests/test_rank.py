@@ -6,19 +6,12 @@ import re
 
 import pytest
 
-from search import rank
+from search import name, rank
 
 
 @pytest.fixture(scope='module')
 def w() -> rank.Weights:
     return rank.weights()
-
-
-def test_the_name_channels_still_sum_to_one(w):
-    # Not arithmetic that has to hold, but the three channels were chosen
-    # as a division of one unit of confidence; a change would be a
-    # redesign and should not happen by editing one number.
-    assert w.similarity + w.word_similarity + w.phonetic == pytest.approx(1.0)
 
 
 def test_the_default_lands_on_pg_trgm_s_own_defaults(w):
@@ -54,8 +47,8 @@ def test_the_percent_check_catches_what_it_is_for():
 
 
 @pytest.mark.parametrize('sql', [
-    rank.name_score(has_phonetic=True, spatial=True),
-    rank.name_score(has_phonetic=False, spatial=False),
+    name.MATCH,
+    *name.CANDIDATES_CTES,
     rank.spatial_clause(True, within=True),
     rank.distance_expr(),
     rank.VIEW,
@@ -65,36 +58,23 @@ def test_every_emitted_expression_escapes_its_percents(sql):
 
 
 def test_no_weight_is_written_into_the_sql_as_a_literal(w):
-    """A weight interpolated as `0.40 * similarity(...)`.
-
-    parameters.yaml and the running query could then disagree with nothing
-    to say so, and every `similarity` setting got its own query text and so
-    its own plan cache entry.
-    """
-    sql = rank.name_score(has_phonetic=True, spatial=True)
-    for value in (w.similarity, w.word_similarity, w.phonetic,
-                  w.exact_bonus, w.prefix_bonus):
-        assert f'{value}' not in sql
-    assert '%(w_similarity)s' in sql and '%(w_phonetic)s' in sql
+    """A weight interpolated as `10 * tier`: parameters.yaml and the running
+    query could then disagree with nothing to say so."""
+    for value in (w.fuzzy.tier_weight, w.fuzzy.cost_weight, w.fuzzy.extra_word_weight,
+                  w.fuzzy.penalty_cap):
+        assert f'{value}' not in name.MATCH
+    assert '%(w_tier)s' in name.MATCH and '%(w_cost)s' in name.MATCH
 
 
 def test_the_weight_params_cover_every_placeholder_in_the_scores(w):
     names = set(rank.Weights.params(w))
-    sql = rank.name_score(has_phonetic=True, spatial=True)
-    for placeholder in set(_PLACEHOLDER.findall(sql)):
+    for placeholder in set(_PLACEHOLDER.findall(name.MATCH)):
         key = placeholder[2:-2]
         if key.startswith('w_'):
             assert key in names, key
 
 
 # --- expression shapes ---------------------------------------------------
-
-def test_a_channel_with_nothing_to_compare_contributes_zero():
-    # An unpronounceable query has no phonetic codes; the term has to
-    # disappear rather than multiply a weight by NULL.
-    assert rank.phonetic_term('o.phon_name', 'o.phon_words', '%(p)s', False) == '0.0'
-    assert 'unnest' in rank.phonetic_term('o.phon_name', 'o.phon_words', '%(p)s', True)
-
 
 def test_the_spatial_clause_tests_each_geometry_column_separately():
     """One OR branch per column, not a COALESCE.
@@ -132,11 +112,11 @@ def test_the_view_is_a_constant_to_the_planner():
 def test_a_candidate_is_scored_once():
     """Written twice -- once as `match`, once inside `score` -- the text score
     was computed twice per candidate, since Postgres does not merge equal
-    expressions: ~17 against ~30 ms over li's 3 521 rows."""
-    from search import name, request
+    expressions."""
+    from search import request
     req = request.parse({'mode': 'name', 'text': 'kirche', 'near': [9.5, 47.1]})
     sql = rank.build_sql(name.fuzzy_plan(req), req, count_only=False)
-    assert len(re.findall(r'(?<!_)similarity\(o\.search_name', sql)) == 1
+    assert sql.count('FROM fz_cand c WHERE') == 1
 
 
 def test_distance_goes_through_geography():

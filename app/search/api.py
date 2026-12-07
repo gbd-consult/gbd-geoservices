@@ -7,9 +7,7 @@ answers a query whether it arrived over HTTP, from a test, or from
 `profile_search.py`.
 
 The sequence is the same for every mode: parse (already done by the
-caller), plan, execute, shape. The mode decides the plan; the relaxation
-cascade runs for the phrase mode's LIKE rules and the name mode's fuzzy
-fallback.
+caller), plan, execute, shape. The mode decides the plan.
 """
 
 from __future__ import annotations
@@ -41,7 +39,7 @@ def _statement(text: str) -> sql.Composed:
 
     The schema is an option and the one part of these statements that
     cannot be a bind parameter, so it reaches SQL as an identifier object
-    rather than through an f-string. All three names are always supplied;
+    rather than through an f-string. Every name is always supplied;
     `sql.SQL.format` ignores the ones a statement does not mention.
     """
     active = schema()
@@ -51,6 +49,8 @@ def _statement(text: str) -> sql.Composed:
         streets=db.table(active, 'osm_street'),
         terms=db.table(active, 'osm_category_term'),
         places=db.table(active, 'osm_place_name'),
+        search_words=db.table(active, 'osm_search_word'),
+        search_word_deletions=db.table(active, 'osm_search_word_deletion'),
     )
 
 
@@ -195,7 +195,7 @@ def _count(req: Request, steps: timing.Steps) -> int:
         if total or not _fuzzy_fallback(conn, plan, req, w, exact_total=0):
             return total
         with steps.step('fuzzy'):
-            return _fuzzy_count(conn, req, w)
+            return _fuzzy(conn, req, w, count_only=True)
 
 
 def _count_fuzzy(req: Request, steps: timing.Steps) -> int:
@@ -203,7 +203,7 @@ def _count_fuzzy(req: Request, steps: timing.Steps) -> int:
     if req.relevance > w.relevance['name_fuzzy']:
         return 0
     with _connect() as conn, steps.step('fuzzy'):
-        return _fuzzy_count(conn, req, w)
+        return _fuzzy(conn, req, w, count_only=True)
 
 
 def _find_address(req: Request, steps: timing.Steps) -> dict:
@@ -373,35 +373,19 @@ def _fuzzy_fallback(conn, plan: rank.Plan, req: Request, w: rank.Weights,
     return exact_total == 0
 
 
-def _fuzzy(conn, req: Request, w: rank.Weights) -> list:
-    """The fuzzy name search's page, strict or, if strict finds nothing, relaxed.
+def _fuzzy(conn, req: Request, w: rank.Weights, *, count_only: bool = False):
+    """The fuzzy name search's page, or with `count_only` its total.
 
-    A later page is relaxed only if the strict pass has no rows at all, as
-    page 0 was; `execute_with_relaxation` alone would run it strict.
+    The request's `similarity` sets the trigram threshold its two-typo
+    candidates are found at.
     """
     plan = name_mode.fuzzy_plan(req)
-    statement = _statement(rank.build_sql(plan, req, count_only=False))
-    params = rank.base_params(plan, req, w)
-    trgm, word = rank.trgm_thresholds(req.similarity, w)
-    rows = rank.execute_with_relaxation(conn, statement, params, w, trgm, word, page=req.page)
-    if rows or req.page == 0 or _fuzzy_count(conn, req, w, relax=False):
-        return rows
-    rank.set_thresholds(conn, w.relaxed_trgm_threshold, w.relaxed_word_threshold)
-    return conn.execute(statement, {**params, 'min_score': w.relaxed_min_score}).fetchall()
-
-
-def _fuzzy_count(conn, req: Request, w: rank.Weights, *, relax: bool = True) -> int:
-    """`_fuzzy`'s total: the strict pass, and if it is empty the relaxed one."""
-    plan = name_mode.fuzzy_plan(req)
-    statement = _statement(rank.build_sql(plan, req, count_only=True))
-    params = rank.base_params(plan, req, w)
+    statement = _statement(rank.build_sql(plan, req, count_only=count_only))
+    params = {**rank.base_params(plan, req, w), 'min_score': w.min_score}
     rank.set_thresholds(conn, *rank.trgm_thresholds(req.similarity, w))
-    total = int(conn.execute(statement, {**params, 'min_score': w.min_score}).fetchone()['count'])
-    if total or not relax:
-        return total
-    rank.set_thresholds(conn, w.relaxed_trgm_threshold, w.relaxed_word_threshold)
-    return int(conn.execute(statement, {**params, 'min_score': w.relaxed_min_score})
-               .fetchone()['count'])
+    if count_only:
+        return int(conn.execute(statement, params).fetchone()['count'])
+    return conn.execute(statement, params).fetchall()
 
 
 def _exact_count(conn, plan: rank.Plan, req: Request, w: rank.Weights) -> int:

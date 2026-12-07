@@ -53,42 +53,59 @@ def test_a_category_narrows_the_equality_probe():
     assert plan.probes == (f'{name.EXACT_PROBE} AND {name.CATEGORY_PROBE}',)
 
 
-def test_a_narrowed_text_query_probes_every_channel():
-    """One probe per channel, so a row the letter channel misses entirely
-    can still be found by another."""
-    plan = name.fuzzy_plan(parse({'mode': 'name', 'text': 'meyer'}), narrowed=True)
-    assert any('search_name %%' in p for p in plan.probes)          # letters
-    assert any('<%% o.search_name' in p for p in plan.probes)       # fragment
-    assert any('phon_words &&' in p for p in plan.probes)          # exact code, per word
-    # The whole query against the names' words, never each of its words:
-    # "TH Köln" took in every name with a word "Köln" on de_nrw.
-    assert not any('phon_words && %(q_phon_tokens)s' in p for p in plan.probes)
-    assert any('phon_name %%' in p for p in plan.probes)            # near code
+def test_every_word_of_the_query_is_a_probe_of_its_own():
+    """A name is a candidate when it holds a candidate of every query word,
+    each an `&&` on the GIN of `words` -- or one of the query joined, for a
+    compound split the other way ("Haupt Strasse", "Hauptstrasse")."""
+    plan = name.fuzzy_plan(parse({'mode': 'name', 'text': 'Haupt Str.'}))
+    assert plan.probes == (
+        'o.words && ARRAY(SELECT word FROM fz_cand WHERE i = 1)'
+        ' AND o.words && ARRAY(SELECT word FROM fz_cand WHERE i = 2)',
+        'o.words && ARRAY(SELECT word FROM fz_cand WHERE i = 0)')
+    assert plan.params['fz_word'] == ['haupt', 'strasse', 'hauptstrasse']
+    assert plan.params['fz_n'] == 2
 
 
-def test_an_unnarrowed_query_has_no_near_code_probe():
-    """Codes are digit strings, whose trigrams hardly discriminate: over the
-    whole of `de` `phon_name % code` returned 90 k to 844 k index
-    candidates, each a heap page to recheck. Only a probe something else
-    narrows -- a place, a category -- can afford it."""
-    plan = name.fuzzy_plan(parse({'mode': 'name', 'text': 'meyer'}))
-    assert any('phon_words &&' in p for p in plan.probes)
-    assert not any('phon_name %%' in p for p in plan.probes)
-    plan = name.fuzzy_plan(parse({'mode': 'name', 'text': 'meyer',
-                                  'categories': ['cat_poi_food_restaurant']}))
-    assert any('phon_name %%' in p for p in plan.probes)
+def test_one_word_has_no_joined_reading():
+    plan = name.fuzzy_plan(parse({'mode': 'name', 'text': 'vaduz'}))
+    assert plan.probes == ('o.words && ARRAY(SELECT word FROM fz_cand WHERE i = 1)',)
+    assert plan.params['fz_i'] == [1]
+
+
+def test_the_typo_variants_are_one_edit_away():
+    """Deletions and swaps as words of their own; the word and its deletions
+    by position against the deletion table. A substitution is a deletion at
+    the same position on both sides: "kiel" and "keil" share "kel" at 2 --
+    and only one trigram of nine, which is why it is not a trigram probe."""
+    w = rank.weights().fuzzy
+    params = name.query_words('kiel', w)
+    assert set(params['fz_e_word']) == {'iel', 'kel', 'kil', 'kie', 'ikel', 'keil', 'kile'}
+    variants = list(zip(params['fz_v_variant'], params['fz_v_pos'], strict=True))
+    assert variants == [('kiel', 0), ('iel', 1), ('kel', 2), ('kil', 3), ('kie', 4)]
+
+
+def test_a_short_word_gets_no_typos_and_no_sound():
+    """"am", "st" would otherwise be a typo or a sound of half the words."""
+    w = rank.weights().fuzzy
+    params = name.query_words('am', w)
+    assert params['fz_e_word'] == [] and params['fz_v_variant'] == []
+    assert params['fz_phon'] == ['']
+
+
+def test_only_the_last_word_and_the_joined_one_are_prefixes():
+    """The last word may be unfinished; a word before it was finished by
+    the space after it."""
+    params = name.query_words('schloss vadu', rank.weights().fuzzy)
+    assert dict(zip(params['fz_word'], params['fz_prefix'], strict=True)) == {
+        'schloss': False, 'vadu': True, 'schlossvadu': True}
 
 
 def test_the_text_probes_never_touch_search_text():
-    """search_text carries each row's city.
-
-    Probing it for a bare city name matches every row in that city --
-    measured at 440 ms of a 550 ms query. It is still *scored*:
-    ranking wants the city context, finding candidates does not.
-    """
+    """search_text carries each row's city: probing it for a bare city name
+    matches every row in that city -- measured at 440 ms of a 550 ms query."""
     plan = name.fuzzy_plan(parse({'mode': 'name', 'text': 'vaduz'}))
-    assert not any('search_text' in p for p in plan.probes)
-    assert 'search_text' in plan.score
+    assert not any('search_text' in p for p in plan.probes + plan.ctes)
+    assert 'search_text' not in plan.score
 
 
 def test_a_category_narrows_every_probe_rather_than_adding_a_branch():
@@ -105,9 +122,11 @@ def test_a_category_narrows_every_probe_rather_than_adding_a_branch():
 def test_categories_without_text_are_the_browse():
     plan = name.plan(parse({'mode': 'name', 'categories': ['cat_poi_food_restaurant']}))
     assert plan.probes == (name.CATEGORY_PROBE,)
-    # Nothing to compare text against, so the three text channels would all
-    # score 0 and every row would fall below min_score.
-    assert 'similarity' not in plan.score
+    # Nothing to compare text against: a text score would be 0 for every
+    # row and drop it below min_score.
+    assert plan.score.startswith('1.0 +')
+    assert name.fuzzy_plan(parse({'mode': 'name', 'categories': ['cat_poi_food_restaurant']})
+                           ).score.startswith('1.0 +')
 
 
 # --- finding things ------------------------------------------------------
@@ -143,12 +162,43 @@ def test_a_typo_or_a_fragment_falls_back_to_the_fuzzy_search():
 
 
 def test_a_word_of_a_longer_name_is_found_by_its_sound():
-    """One code for the whole name ("fagobymeier") shared nothing with the
-    query's ("maier"), and the letters are too far apart for the trigram
-    channels, so a name was found by sound only when it was that one word."""
+    """Sound is compared word by word: one code for the whole name
+    ("fagobymeier") shares nothing with the query's ("maier")."""
     found = [row['name'] for row in fuzzy('Maier')]
     assert 'Fago by meier' in found
     assert any(n.startswith('Dr. Med. Wolfgang Meyer') for n in found)
+
+
+def test_the_tiers_come_out_in_order():
+    """Exact words first, then the ones that sound alike, then typos,
+    whatever the importance of each: "Meyer" is a word of the surgery's
+    name, "meier" sounds like it, "Meder" is one letter off."""
+    found = [row['name'] for row in fuzzy('Meyer')]
+    assert found[0].startswith('Dr. Med. Wolfgang Meyer')
+    assert found.index('Fago by meier') < found.index('Meder')
+    matches = [row['match'] for row in fuzzy('Meyer')]
+    assert matches == sorted(matches, reverse=True)
+
+
+def test_a_sound_alike_has_to_be_close_in_letters_too():
+    """Kölner Phonetik drops the vowels: "vadu" codes like "witi" and
+    "vita", and as a sound-alike those went ahead of "Vaduz", which "Vadu"
+    is the beginning of."""
+    found = [row['name'] for row in fuzzy('Vadu')]
+    assert found[0] == 'Vaduz'
+    assert 'Witi' not in found
+
+
+def test_a_typo_trigrams_cannot_see_is_found():
+    """"shcaan" shares too few trigrams with "schaan" for a trigram probe;
+    one swap of neighbours is one typo here."""
+    assert fuzzy('Shcaan')[0]['name'] == 'Schaan'
+
+
+def test_a_word_too_many_is_no_match():
+    """Every word of the query has to be in the name: "Landstrasse Gaflei"
+    is no Landstrasse."""
+    assert fuzzy('Landstrasse Gaflei') == []
 
 
 def test_nothing_like_any_name_finds_nothing():
@@ -167,26 +217,14 @@ def test_a_relevance_floor_above_the_fallback_s_skips_it():
     assert api.count(parse({'mode': 'name', 'text': 'Vaduzz', 'relevance': 21})) == 0
 
 
-@pytest.mark.parametrize('q, similarity, relaxed', [
-    ('landstrase', 4, False),
-    # Found by the relaxed pass only, so the pages after the first have to
-    # choose the relaxed thresholds again rather than run strict and be empty.
-    ('Flsrse', 10, True),
-])
-def test_the_fallback_pages_like_the_exact_name(q, similarity, relaxed):
+def test_the_fallback_pages_like_the_exact_name():
     """Page 3 of a misspelling is still the fuzzy search, not an empty
     exact one; and its total is what paging through returns."""
-    body = {'mode': 'name', 'text': q, 'similarity': similarity}
-    conn = api._connect()
-    try:
-        strict = api._fuzzy_count(conn, parse(body), rank.weights(), relax=False)
-    finally:
-        conn.close()
-    assert (strict == 0) == relaxed
-    total = api.count(parse(body))
+    q = 'Lanstrasse'
+    total = api.count(parse({'mode': 'name', 'text': q}))
     seen = []
     for page_number in range(50):
-        page = find(text=q, similarity=similarity, limit=2, page=page_number)
+        page = find(text=q, limit=2, page=page_number)
         seen += [f['id'] for f in page['results']['features']]
         if not page['has_more']:
             break
@@ -339,33 +377,29 @@ def explain(db, req) -> str:
         conn.close()
 
 
-def test_the_text_probes_use_a_trigram_index(db, small):
-    """`search_name %% q` and `q <%% search_name` need a GIN trigram index.
-
-    With one on `search_text` and only a btree on `search_name`, which a
-    trigram operator cannot use, both hot probes are sequential scans.
-    Invisible on `li`; on a region it is the whole query.
-    """
+def test_the_names_are_found_through_the_words_index(db, small):
+    """`words && ARRAY(...)` needs the GIN on `words`. Without it every probe
+    is a sequential scan of the names -- invisible on `li`, the whole query
+    on a region."""
     plan = explain(db, parse({'mode': 'name', 'text': 'hauptstrasse'}))
-    assert 'search_name_gin_trgm_ops_idx' in plan, plan
-    assert 'Bitmap Index Scan' in plan
+    assert any('Bitmap Index Scan' in line and 'words' in line
+               for line in plan.splitlines()), plan
 
 
 def test_scoring_runs_on_the_candidates_not_on_the_table(db, small):
     """The whole performance story, and it rests on one keyword.
 
     Without MATERIALIZED the planner inlines `scored` and pushes
-    `WHERE score >= min_score` down into the base scan, so the three
-    trigram similarities and the phonetic subplan are evaluated on every
-    row of the table and only then joined to the candidates. It returns
-    the same rows, which is why nothing fails -- it just costs the whole
-    table.
+    `WHERE score >= min_score` down into the base scan, so the per-row
+    subquery over `fz_cand` is evaluated on every row of the table and only
+    then joined to the candidates. It returns the same rows, which is why
+    nothing fails -- it just costs the whole table.
     """
     rows = db.execute(
         f'select count(*) from {small}.osm_search_object').fetchone()[0]
-    plan = explain(db, parse({'mode': 'name', 'text': 'hauptstrasse'}))
+    plan = explain(db, parse({'mode': 'name', 'text': 'landstrasse'}))
     subplan_loops = [int(part.split('=')[1].rstrip(')'))
-                     for line in plan.splitlines() if 'unnest' in line
+                     for line in plan.splitlines() if 'CTE Scan on fz_cand c' in line
                      for part in line.split() if part.startswith('loops=')]
     assert subplan_loops, plan
     assert max(subplan_loops) < rows / 2, f'scored {max(subplan_loops)} of {rows} rows'
@@ -379,29 +413,33 @@ def test_an_exact_name_scores_one_plus_its_weighted_importance(small):
     assert top['match_score'] == pytest.approx(2.00, abs=1e-4)
 
 
-def test_a_perfect_match_scores_every_channel_and_every_bonus(small):
+def test_a_perfect_match_scores_the_top_tier_and_its_importance(small):
     """The score against hand-worked numbers.
 
-    "vaduz" against the row whose `search_name` is exactly "vaduz":
+    "vaduz" against the row whose name is exactly "Vaduz":
 
-        0.40 * similarity            = 0.40   (identical strings)
-      + 0.35 * word_similarity       = 0.35   (identical strings)
-      + 0.25 * phonetic              = 0.25   (equal Koelner codes -> 1.0)
-      + 0.30 exact-name bonus        = 0.30
-      + 0.10 prefix bonus            = 0.10   (LIKE 'vaduz%')
-      + 1.00 importance              = 1.00   (a town: 100 x ranking.importance_weight)
-                                     = 2.40
+        10 * (3 - 0)     = 30    (ranking.fuzzy.tier_weight, tier 1: every word exact)
+      - penalty          =  0    (no cost, no word of the name left over)
+      + 1.00 importance  =  1    (a town: 100 x ranking.importance_weight)
+                         = 31
 
-    If any weight, bonus or channel changes, this number moves -- which is
-    the point: a change to the ranking has to be deliberate.
+    If a weight or the formula changes, this number moves -- which is the
+    point: a change to the ranking has to be deliberate.
     """
     w = rank.weights()
-    expected = (w.similarity + w.word_similarity + w.phonetic
-                + w.exact_bonus + w.prefix_bonus + 100 * w.importance_weight)
     top = fuzzy('Vaduz')[0]
     assert top['name'] == 'Vaduz' and top['class'] == 'cls_place_town'
-    assert top['score'] == pytest.approx(expected, abs=1e-4)
-    assert top['score'] == pytest.approx(2.40, abs=1e-4)
+    assert top['score'] == pytest.approx(3 * w.fuzzy.tier_weight + 100 * w.importance_weight,
+                                         abs=1e-4)
+    assert top['score'] == pytest.approx(31, abs=1e-4)
+
+
+def test_a_tier_is_never_overtaken_from_below(small):
+    """What can be added within a tier -- importance, the view bonus -- and
+    what a tier can lose to its penalty stay below the gap to the next."""
+    w = rank.weights()
+    within = w.fuzzy.penalty_cap + 100 * w.importance_weight + w.inside_view_bonus
+    assert within < w.fuzzy.tier_weight
 
 
 def test_the_view_bonus_is_exactly_the_configured_amount(small):
@@ -412,15 +450,12 @@ def test_the_view_bonus_is_exactly_the_configured_amount(small):
     assert viewed - plain == pytest.approx(rank.weights().inside_view_bonus, abs=1e-4)
 
 
-def test_a_prefix_match_scores_the_prefix_bonus_but_not_the_exact_one(small):
-    # "vaduz" is a prefix of "vaduz sued", so 0.10 applies and 0.30 does not.
-    w = rank.weights()
-    prefixes = [row for row in fuzzy('Vaduz', limit=100)
-                if row['name'].lower().startswith('vaduz') and row['name'].lower() != 'vaduz']
-    if not prefixes:
-        pytest.skip('no prefix-only match in this extract')
-    # `match`, the score before importance, which alone can be worth 1.0.
-    assert all(p['match'] < 1.0 + w.exact_bonus for p in prefixes)
+def test_a_name_with_words_left_over_comes_after_the_one_without(small):
+    """"Vaduz" before "Rathaus Vaduz": both hold the word, but the query
+    accounts for all of the first."""
+    w = rank.weights().fuzzy
+    rows = {row['name']: row['match'] for row in fuzzy('Vaduz', limit=100)}
+    assert rows['Vaduz'] - rows['Rathaus Vaduz'] == pytest.approx(w.extra_word_weight)
 
 
 @pytest.mark.parametrize('sort', ['score', 'name', 'address', 'distance'])

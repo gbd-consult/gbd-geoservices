@@ -217,7 +217,7 @@ Request fields. `mode` is required, and so are `text` or `categories` in the nam
 | `radius` | number | point | metres around `near`, up to 10 000; default 50 for points, 25 for lines |
 | `address` | boolean | point | include the nearest address; default `true` |
 | `sort` | string | name, address, phrase | `score` (default), `distance`, `name`, `address` |
-| `similarity` | integer | name, phrase | 1 (very fuzzy) to 10 (near exact), default 7 |
+| `similarity` | integer | name, phrase | 1 (very fuzzy) to 10 (near exact), default 7: the trigram threshold for two typos in a long word and for the phrase mode's corrections |
 | `relevance` | integer | name, address, phrase | 0-100: drop results that matched less literally; default 0 |
 | `page` | integer | name, address, phrase | from 0; `page` × `limit` at most 10 000 |
 | `limit` | integer | all | results per page, 1-100, default 50 |

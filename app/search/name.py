@@ -4,13 +4,14 @@
 normalised `search_name` (case, umlauts, "Str."), compared by equality --
 one btree probe. No similarity, no fragments, no phonetic codes.
 
-`fuzzy_plan` is the fuzzy name search -- letter similarity, the query as a
-fragment, phonetic codes -- for the name mode's fallback when the exact
-name finds nothing (`api._fuzzy`) and the phrase rules that use it (`name
-LIKE`). There `categories && ARRAY[...]` narrows the *candidates* rather
-than filtering the scored set: it is a GIN index lookup, so combining it
-with the trigram probe lets Postgres BitmapAnd the two and read far fewer
-rows than either alone.
+`fuzzy_plan` is the fuzzy name search -- exact words first, then words that
+sound alike, then typos and an unfinished last word -- for the name mode's
+fallback when the exact name finds nothing (`api._fuzzy`) and the phrase
+rules that use it (`name LIKE`). The fuzzy work runs on the distinct words
+(`osm_search_word`), a fraction of the names; the names are then found by
+the words chosen, through the GIN of `words`. There `categories &&
+ARRAY[...]` narrows the *candidates* rather than filtering the scored set:
+it is a GIN index lookup, so Postgres can BitmapAnd it with the word probes.
 
 A request with categories and no text is the category browse, in both.
 """
@@ -47,70 +48,161 @@ def plan(req) -> rank.Plan:
     )
 
 
-def fuzzy_plan(req, *, narrowed: bool = False) -> rank.Plan:
-    """Plan a fuzzy name search, for the phrase LIKE rules.
+#: What a query word costs by how it matched a word of a name, cheapest
+#: first. 0 is tier 1, 1 tier 2, the rest tier 3 (`MATCH`). An unfinished
+#: last word costs what one typo does: dearer, "flensb" put "Flens' Kneipe"
+#: (a letter too many) ahead of Flensburg on de_sh.
+EXACT, SOUND, ONE_TYPO, TWO_TYPOS = range(4)
+PREFIX = ONE_TYPO
 
-    `narrowed` says the caller ANDs a selective condition of its own into
-    every probe (the place of `name_like_in_place`); a category does the same.
+#: The candidate words of the query's words: per query word `i` (0 the whole
+#: query joined, for a compound split differently), the words of
+#: `osm_search_word` it matches and at what cost, the cheapest
+#: `candidates_per_word` of them. Every branch is an index lookup:
+#: equality on the word or its code (btree), the query's own typo variants
+#: as words, the deletion table for the words the query is a typo of, the
+#: trigram GIN for two typos, and a range on the "C"-collated word for a
+#: prefix. Handed on in the default collation, so that `&&` against
+#: `osm_search_object.words` matches that column's GIN.
+CANDIDATES_CTES = (
+    """fz_query AS MATERIALIZED (
+        SELECT * FROM unnest(%(fz_i)s::int[], %(fz_word)s::text[], %(fz_phon)s::text[],
+                             %(fz_sound)s::int[], %(fz_two)s::bool[], %(fz_prefix)s::bool[])
+                      AS q(i, word, phon, sound, two, prefix)
+    )""",
+    f"""fz_found AS (
+        SELECT q.i, w.word, {EXACT} AS cost
+        FROM fz_query q JOIN {{search_words}} w ON w.word = q.word
+        UNION ALL
+        SELECT q.i, w.word, {SOUND}
+        FROM fz_query q JOIN {{search_words}} w ON w.phon = q.phon
+        WHERE q.phon <> '' AND levenshtein_less_equal(w.word, q.word, q.sound) <= q.sound
+        UNION ALL
+        SELECT e.i, w.word, {ONE_TYPO}
+        FROM unnest(%(fz_e_i)s::int[], %(fz_e_word)s::text[]) AS e(i, word)
+        JOIN {{search_words}} w ON w.word = e.word
+        UNION ALL
+        SELECT v.i, d.word, {ONE_TYPO}
+        FROM unnest(%(fz_v_i)s::int[], %(fz_v_variant)s::text[], %(fz_v_pos)s::int[])
+             AS v(i, variant, pos)
+        JOIN {{search_word_deletions}} d
+          ON d.variant = v.variant AND (v.pos = 0 OR d.pos = v.pos)
+        UNION ALL
+        SELECT q.i, w.word, {TWO_TYPOS}
+        FROM fz_query q JOIN {{search_words}} w ON w.word %% q.word
+        WHERE q.two AND levenshtein_less_equal(w.word, q.word, 2) <= 2
+        UNION ALL
+        SELECT q.i, w.word, {PREFIX}
+        FROM fz_query q JOIN {{search_words}} w ON w.word >= q.word AND w.word < q.word || '~'
+        WHERE q.prefix
+    )""",
+    """fz_cand AS MATERIALIZED (
+        SELECT i, word COLLATE "default" AS word, cost FROM (
+            SELECT b.i, b.word, b.cost,
+                   row_number() OVER (PARTITION BY b.i ORDER BY b.cost, w.n DESC, b.word) AS r
+            FROM (SELECT i, word, min(cost) AS cost FROM fz_found GROUP BY i, word) b
+            JOIN {search_words} w ON w.word = b.word
+        ) ranked
+        WHERE r <= %(fz_limit)s
+    )""",
+)
 
-    The text probes go against `search_name`, not `search_text`.
-    search_text carries each row's city, so probing it for a bare city name
-    matches every row in that city -- measured at 440 ms of a 550 ms
-    query. search_text is still *scored* below: ranking wants the city
-    context, finding candidates does not.
+#: A name's words, without the joined one `text.name_words` adds to two or more.
+NAME_WORDS = ('(cardinality(o.words) - CASE WHEN cardinality(o.words) > 1 THEN 1 ELSE 0 END)')
+
+#: The row's `match`: its best reading -- every word of the query, or the
+#: query joined -- in the tier of that reading's worst word (3 tiers: the
+#: cost capped at ONE_TYPO), less the penalty for the costs and for the
+#: words of the name the query does not account for. 0 for a row no reading
+#: fits, which `min_score` drops.
+MATCH = f"""COALESCE((
+        SELECT max(%(w_tier)s::real * (3 - LEAST(r.cost, {ONE_TYPO}))
+                   - LEAST(%(w_penalty_cap)s::real,
+                           %(w_cost)s::real * r.total
+                           + %(w_extra_word)s::real * GREATEST(0, {NAME_WORDS} - r.matched)))
+        FROM (
+            SELECT max(m.cost) AS cost, sum(m.cost) AS total, count(*) AS matched
+            FROM (SELECT c.i, c.i = 0 AS joined, min(c.cost) AS cost
+                  FROM fz_cand c WHERE c.word = ANY(o.words) GROUP BY c.i) m
+            GROUP BY m.joined
+            HAVING count(*) = CASE WHEN m.joined THEN 1 ELSE %(fz_n)s END
+        ) r
+    ), 0.0)"""
+
+
+def query_words(value: str | None, w: rank.Fuzzy) -> dict:
+    """The fuzzy search's parameters for a query: its words, their codes, and
+    the variants one typo away.
+
+    For each word of `min_typo_word` letters or more: each deletion and each
+    swap of two neighbours is a word the user may have meant with a letter
+    too many or two letters swapped (`fz_e_*`); the word itself is a deletion
+    of the words it lacks a letter of, and its deletion at a position the
+    same deletion of the words with another letter there (`fz_v_*`, against
+    `osm_search_word_deletion`, position 0 for any).
     """
-    q_name = text.expand_street(req.text)
-    # Coded from the expanded query, to match how the importer codes the
-    # expanded stored value (importer.features.search_row).
-    q_phon = text.phonetic(q_name)
-    q_phon_tokens = text.phonetic_tokens(q_name)
-    categories = list(req.categories)
+    words = text.name_words(value)
+    split = words[:-1] if len(words) > 1 else words
+    entries = [(i, word) for i, word in enumerate(split, 1)]
+    if len(words) > 1:
+        entries.append((0, words[-1]))
 
-    params = {
-        'q_name': q_name,
-        'q_phon': q_phon,
-        'q_phon_tokens': q_phon_tokens,
-        'q_prefix': q_name + '%',
-        'q_categories': categories,
-        'phon_word_limit': rank.weights().phonetic_word_limit,
-    }
+    params: dict = {key: [] for key in (
+        'fz_i', 'fz_word', 'fz_phon', 'fz_sound', 'fz_two', 'fz_prefix',
+        'fz_e_i', 'fz_e_word', 'fz_v_i', 'fz_v_variant', 'fz_v_pos')}
+    for i, word in entries:
+        params['fz_i'].append(i)
+        params['fz_word'].append(word)
+        params['fz_phon'].append(
+            text.phonetic(word) if len(word) >= text.MIN_PHONETIC_WORD else '')
+        params['fz_sound'].append(int(len(word) * w.sound_max_distance))
+        params['fz_two'].append(len(word) >= w.two_typos_from)
+        # The last word may be unfinished, and so may the whole joined.
+        params['fz_prefix'].append(i in (0, len(split)) and len(word) >= w.min_prefix)
+        if len(word) < w.min_typo_word:
+            continue
+        variants = {word[:p] + word[p + 1:] for p in range(len(word))}
+        variants |= {word[:p] + word[p + 1] + word[p] + word[p + 2:]
+                     for p in range(len(word) - 1)} - {word}
+        for variant in sorted(variants):
+            params['fz_e_i'].append(i)
+            params['fz_e_word'].append(variant)
+        for pos in range(len(word) + 1):
+            params['fz_v_i'].append(i)
+            params['fz_v_variant'].append(word[:pos - 1] + word[pos:] if pos else word)
+            params['fz_v_pos'].append(pos)
+    params['fz_n'] = len(split)
+    return params
+
+
+def fuzzy_plan(req) -> rank.Plan:
+    """Plan the fuzzy name search: exact words, then words that sound alike,
+    then typos.
+
+    Each word of the query is looked up in `osm_search_word` (`CANDIDATES_CTES`),
+    and a name is a candidate when it holds a candidate of every word -- one
+    GIN probe on `words` per query word, ANDed -- or one of the query joined.
+    Its tier is that of its worst-matched word: "Bäckerei Meier" for
+    "Bäckerei Maier" sounds alike, not exact. `MATCH` puts the tiers
+    `ranking.fuzzy.tier_weight` apart, more than importance can add, so they
+    come out in order whatever else is added.
+
+    The probes go against the name only: the city in `search_text` would
+    match every row in it.
+    """
+    w = rank.weights().fuzzy
+    params = query_words(req.text, w)
+    params['fz_limit'] = w.candidates_per_word
+    categories = list(req.categories)
+    params['q_categories'] = categories
 
     probes: list[str] = []
-    if q_name:
-        probes += [
-            # Whole-name letter similarity: the typo channel.
-            'o.search_name %% %(q_name)s',
-            # The query as a *fragment* of a name -- what makes a
-            # half-typed "Hauptbahn" (or a two-letter prefix, below any
-            # whole-string similarity threshold) find "Hauptbahnhof".
-            '%(q_name)s <%% o.search_name',
-        ]
-        if q_phon_tokens:
-            # Exact phonetic hits, the cheapest probes here, and the ones
-            # that answer "Maier" for "Meyer" outright rather than by degrees:
-            # a name sounding like the query or one of its words (btree), and
-            # a word of a name sounding like the whole query (GIN) -- "Fago by
-            # meier" for "Meyer". Not the query's words against the names'
-            # words: on de_nrw "TH Köln" then took in every name with a word
-            # "Köln", 176 to 217 ms.
-            # The word probe is capped, most important first: a one-word query
-            # is a word of every name holding it -- "Koln" sounds like 5 279
-            # names with a word "Köln" on de_nrw, 179 named so -- and those
-            # are found by their letters anyway; what the probe adds is the
-            # few that only sound alike.
-            probes += ['o.phon_name = ANY(%(q_phon_tokens)s)',
-                       'o.id IN (SELECT w.id FROM {objects} w'
-                       ' WHERE w.phon_words && ARRAY[%(q_phon)s]::text[]'
-                       ' ORDER BY w.importance DESC NULLS LAST LIMIT %(phon_word_limit)s)']
-        if q_phon and (narrowed or categories):
-            # Near-miss codes -- a typo bad enough to change the code.
-            # Only where something else narrows the probe: codes are digit
-            # strings, whose trigrams hardly discriminate, so on de
-            # `phon_name %% code` returned 90 k to 844 k index candidates
-            # for codes of 2 to 7 digits, each a heap page to recheck --
-            # 16 s of the 23 s "kita dormagen"'s whole-country step took
-            # from a cold cache.
-            probes.append('o.phon_name %% %(q_phon)s')
+    if params['fz_n']:
+        probes.append(' AND '.join(
+            f'o.words && ARRAY(SELECT word FROM fz_cand WHERE i = {i})'
+            for i in range(1, params['fz_n'] + 1)))
+        if params['fz_n'] > 1:
+            probes.append('o.words && ARRAY(SELECT word FROM fz_cand WHERE i = 0)')
 
     if categories and probes:
         # ANDed into every text probe rather than added as a branch of its
@@ -122,21 +214,10 @@ def fuzzy_plan(req, *, narrowed: bool = False) -> rank.Plan:
         # the probe.
         probes = [CATEGORY_PROBE]
 
-    return rank.Plan(
-        probes=tuple(probes),
-        score=score(has_phonetic=bool(q_phon_tokens), req=req, has_text=bool(q_name)),
-        params=params,
-    )
-
-
-def score(*, has_phonetic: bool, req, has_text: bool) -> str:
-    """The row's relevance.
-
-    A browse has nothing to compare text against, so the three text
-    channels would all be 0 and every row would fall below `min_score`.
-    There the ranking is importance and, if the request gave a point,
-    distance -- which is what "show me the restaurants here" means.
-    """
-    if not has_text:
-        return f'1.0 + {rank.inside_view_term(req.spatial)}'
-    return rank.name_score(has_phonetic=has_phonetic, spatial=req.spatial)
+    if not params['fz_n']:
+        # A browse has nothing to compare text against; the ranking is
+        # importance and, if the request gave a point, distance.
+        return rank.Plan(probes=tuple(probes), params=params,
+                         score=f'1.0 + {rank.inside_view_term(req.spatial)}')
+    return rank.Plan(probes=tuple(probes), params=params, ctes=CANDIDATES_CTES,
+                     score=f'{MATCH} + {rank.inside_view_term(req.spatial)}')
