@@ -44,6 +44,7 @@ class Fuzzy:
 
     tier_weight: float
     cost_weight: float
+    letter_weight: float
     extra_word_weight: float
     penalty_cap: float
     candidates_per_word: int
@@ -92,6 +93,7 @@ class Weights:
         return {
             'w_tier': self.fuzzy.tier_weight,
             'w_cost': self.fuzzy.cost_weight,
+            'w_letter': self.fuzzy.letter_weight,
             'w_extra_word': self.fuzzy.extra_word_weight,
             'w_penalty_cap': self.fuzzy.penalty_cap,
             'w_inside': self.inside_view_bonus,

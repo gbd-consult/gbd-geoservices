@@ -138,10 +138,13 @@ ranking:                    # the name score; DESIGN.md "Relevance and score"
     # and inside_view_bonus -- or a lower tier could outrank a higher one.
     tier_weight: 10
     # The penalty within a tier: per query word its cost (sound 1, one typo or an unfinished
-    # last word 2, two typos 3) times cost_weight, plus each word of the name the query
-    # does not account for times extra_word_weight ("Vaduz" before "Vaduz Au"), at most
-    # penalty_cap.
+    # last word 2, two typos 3) times cost_weight, plus each letter between the word matched
+    # and the one typed times letter_weight (of an unfinished last word only the letters
+    # typed: "brunen wge" sounds like "Brunnenweg", 3 off, and "Brannenweg", 4), plus each
+    # word of the name the query does not account for times extra_word_weight ("Vaduz"
+    # before "Vaduz Au"), at most penalty_cap.
     cost_weight: 1.0
+    letter_weight: 0.2
     extra_word_weight: 0.25
     penalty_cap: 5
     # The candidate words per query word, cheapest first, then the commonest. A prefix or

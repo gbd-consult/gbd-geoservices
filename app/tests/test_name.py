@@ -189,6 +189,30 @@ def test_a_sound_alike_has_to_be_close_in_letters_too():
     assert 'Witi' not in found
 
 
+def candidates(q) -> dict[str, int]:
+    """The candidate words of a one-word query, with their letters off."""
+    plan = name.fuzzy_plan(parse({'mode': 'name', 'text': q}))
+    conn = api._connect()
+    try:
+        rank.set_thresholds(conn, *rank.trgm_thresholds(4, rank.weights()))
+        sql = 'WITH ' + ',\n'.join(plan.ctes) + ' SELECT word, dist FROM fz_cand'
+        return {row['word']: row['dist']
+                for row in conn.execute(api._statement(sql), plan.params).fetchall()}
+    finally:
+        conn.close()
+
+
+def test_letters_off_order_the_sound_alikes():
+    """"brunen wge" sounds like "Brunnenweg" and "Brannenweg" alike, and the
+    two came out by distance alone. The letters between each candidate and
+    what was typed are counted -- of an unfinished last word only those
+    typed, or "flensb" would hold Flensburg's missing letters against it."""
+    found = candidates('Maier')
+    assert found['meier'] == 1 and found['meyer'] == 2
+    assert candidates('Vadu')['vaduz'] == 0
+    assert '%(w_letter)s' in name.MATCH
+
+
 def test_a_typo_trigrams_cannot_see_is_found():
     """"shcaan" shares too few trigrams with "schaan" for a trigram probe;
     one swap of neighbours is one typo here."""

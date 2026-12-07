@@ -60,7 +60,8 @@ def test_every_emitted_expression_escapes_its_percents(sql):
 def test_no_weight_is_written_into_the_sql_as_a_literal(w):
     """A weight interpolated as `10 * tier`: parameters.yaml and the running
     query could then disagree with nothing to say so."""
-    for value in (w.fuzzy.tier_weight, w.fuzzy.cost_weight, w.fuzzy.extra_word_weight,
+    for value in (w.fuzzy.tier_weight, w.fuzzy.cost_weight, w.fuzzy.letter_weight,
+                  w.fuzzy.extra_word_weight,
                   w.fuzzy.penalty_cap):
         assert f'{value}' not in name.MATCH
     assert '%(w_tier)s' in name.MATCH and '%(w_cost)s' in name.MATCH

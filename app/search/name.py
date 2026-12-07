@@ -96,11 +96,22 @@ CANDIDATES_CTES = (
         FROM fz_query q JOIN {{search_words}} w ON w.word >= q.word AND w.word < q.word || '~'
         WHERE q.prefix
     )""",
+    # `dist`, the letters between the candidate and what was typed, orders
+    # within a cost: "brunenwge" sounds like "brunnenweg" (3 letters off) and
+    # "brannenweg" (4) alike. Of an unfinished last word only the letters
+    # typed count, or "flensb" would hold Flensburg's missing ones against it.
     """fz_cand AS MATERIALIZED (
-        SELECT i, word COLLATE "default" AS word, cost FROM (
-            SELECT b.i, b.word, b.cost,
-                   row_number() OVER (PARTITION BY b.i ORDER BY b.cost, w.n DESC, b.word) AS r
-            FROM (SELECT i, word, min(cost) AS cost FROM fz_found GROUP BY i, word) b
+        SELECT i, word COLLATE "default" AS word, cost, dist FROM (
+            SELECT b.i, b.word, b.cost, b.dist,
+                   row_number() OVER (PARTITION BY b.i
+                                      ORDER BY b.cost, b.dist, w.n DESC, b.word) AS r
+            FROM (SELECT f.i, f.word, min(f.cost) AS cost,
+                         CASE WHEN q.prefix
+                              THEN LEAST(levenshtein(f.word, q.word),
+                                         levenshtein(left(f.word, length(q.word)), q.word))
+                              ELSE levenshtein(f.word, q.word) END AS dist
+                  FROM fz_found f JOIN fz_query q ON q.i = f.i
+                  GROUP BY f.i, f.word, q.word, q.prefix) b
             JOIN {search_words} w ON w.word = b.word
         ) ranked
         WHERE r <= %(fz_limit)s
@@ -112,17 +123,19 @@ NAME_WORDS = ('(cardinality(o.words) - CASE WHEN cardinality(o.words) > 1 THEN 1
 
 #: The row's `match`: its best reading -- every word of the query, or the
 #: query joined -- in the tier of that reading's worst word (3 tiers: the
-#: cost capped at ONE_TYPO), less the penalty for the costs and for the
-#: words of the name the query does not account for. 0 for a row no reading
-#: fits, which `min_score` drops.
+#: cost capped at ONE_TYPO), less the penalty for the costs, the letters
+#: off, and the words of the name the query does not account for. 0 for a
+#: row no reading fits, which `min_score` drops.
 MATCH = f"""COALESCE((
         SELECT max(%(w_tier)s::real * (3 - LEAST(r.cost, {ONE_TYPO}))
                    - LEAST(%(w_penalty_cap)s::real,
                            %(w_cost)s::real * r.total
+                           + %(w_letter)s::real * r.dist
                            + %(w_extra_word)s::real * GREATEST(0, {NAME_WORDS} - r.matched)))
         FROM (
-            SELECT max(m.cost) AS cost, sum(m.cost) AS total, count(*) AS matched
-            FROM (SELECT c.i, c.i = 0 AS joined, min(c.cost) AS cost
+            SELECT max(m.cost) AS cost, sum(m.cost) AS total, sum(m.dist) AS dist,
+                   count(*) AS matched
+            FROM (SELECT c.i, c.i = 0 AS joined, min(c.cost) AS cost, min(c.dist) AS dist
                   FROM fz_cand c WHERE c.word = ANY(o.words) GROUP BY c.i) m
             GROUP BY m.joined
             HAVING count(*) = CASE WHEN m.joined THEN 1 ELSE %(fz_n)s END
