@@ -48,8 +48,8 @@ class ClassDriftError(RuntimeError):
 
 
 #: The steps of `import_area`, in order; the two water steps only with water.
-STEPS = ('schema', 'passes', 'water', 'contours', 'merge streets', 'merge places', 'id_object', 'places',
-         'dictionaries', 'bands', 'water bands', 'icons', 'order', 'indexes', 'cluster',
+STEPS = ('schema', 'passes', 'water', 'contours', 'merge streets', 'merge places', 'id_object',
+         'merge objects', 'places', 'dictionaries', 'bands', 'water bands', 'icons', 'order', 'indexes', 'cluster',
          'drop working tables', 'finish')
 WATER_STEPS = ('water', 'water bands')
 
@@ -262,6 +262,8 @@ def import_area(extract: Path, area: str, *, params=None, water: bool = True,
                 counts['merged_places'] = places.merge_nodes(conn, schema)
             with step('id_object'):
                 counts['id_object'] = postprocess.resolve_id_object(conn, schema)
+            with step('merge objects'):
+                counts['merged_objects'] = postprocess.merge_node_into_area(conn, schema)
             with step('places'):
                 counts['places'] = places.resolve(conn, schema, params)
             with step('dictionaries'):

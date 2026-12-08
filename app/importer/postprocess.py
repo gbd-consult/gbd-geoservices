@@ -275,6 +275,53 @@ def merge_streets(conn, schema: str, classifier) -> int:
     return cursor.rowcount
 
 
+def merge_node_into_area(conn, schema: str) -> int:
+    """Fold a node into the area of its name and category around it.
+
+    One thing mapped twice -- a station as a node and as its outline, a
+    school as a node and as its grounds -- was two results ("Neumünster
+    Bahnhof": the station three times). Merged, it is the area's row, with
+    both OSM ids, both tag sets (the area's winning a shared key) and the
+    node's centre, which is where the mapper put the thing. Same name *and*
+    same category, so a shop in a mall of its name stays a shop.
+
+    After `resolve_id_object`, which links an address through a one-id row:
+    an address the node carried moves to the merged row here. A node inside
+    several areas joins the smallest; an area holding several such nodes
+    takes the first. Places are `places.merge_nodes`'s, which runs before.
+    """
+    count = conn.execute(sql.SQL("""
+        with inside as (
+            select distinct on (n.id) n.id as node, a.id as area
+            from {objects} n
+            join {objects} a
+              on a.search_name = n.search_name
+             and a.category = n.category
+             and a.geom_polygon && n.geom_point
+             and st_covers(a.geom_polygon, n.geom_point)
+            where n.geom_point is not null and n.search_name <> ''
+            order by n.id, st_area(a.geom_polygon), a.id
+        ), pair as (
+            select distinct on (area) node, area from inside order by area, node
+        ), merged as (
+            update {objects} a
+            set osm_ids = a.osm_ids || n.osm_ids,
+                geom_center = n.geom_center,
+                tags = coalesce(n.tags, '{{}}') || coalesce(a.tags, '{{}}')
+            from pair p join {objects} n on n.id = p.node
+            where a.id = p.area
+            returning p.node, p.area
+        ), moved as (
+            update {addresses} d set id_object = m.area
+            from merged m where d.id_object = m.node
+        )
+        delete from {objects} o using merged m where o.id = m.node
+    """).format(objects=_table(schema, 'osm_search_object'),
+                addresses=_table(schema, 'osm_search_address'))).rowcount
+    conn.commit()
+    return count
+
+
 def resolve_id_object(conn, schema: str) -> int:
     """Link each address to the named object it sits on, if it has one."""
     count = conn.execute(sql.SQL("""

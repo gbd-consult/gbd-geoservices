@@ -63,6 +63,7 @@ cat_geography_landuse_harbour: 40
 # --- built
 
 cat_built_buildings: 20
+cat_built_buildings_public_trainstation: 40   # "Bahnhof Husum", the station building, before the railway land of that name
 cat_built_buildings_outbuilding: 0
 cat_built_buildings_entrance: 0
 cat_built_buildings_indoor: 0
@@ -92,8 +93,14 @@ cat_built_roads_bikerental: 20
 
 cat_built_transport: 60
 cat_built_transport_airport: 100
+# Stations by size, so a city's main station comes before its halts and the bus station of
+# the same name ("Hauptbahnhof Kiel"). A stop position is never what anyone looks for, the
+# ferry's no more than the bus's.
 cat_built_transport_station: 80
-cat_built_transport_busstation: 80
+cat_built_transport_station_major: 100
+cat_built_transport_station_stationtrainhalt: 70
+cat_built_transport_busstation: 70
+cat_built_transport_ferry_stoppositionferry: 0
 cat_built_transport_stop_platform: 20
 cat_built_transport_stop_ticketvalidator: 0
 # A stop position repeats its stop's name; the stop is what search should find.

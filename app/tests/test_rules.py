@@ -107,9 +107,9 @@ def test_compiled_matches_naive_across_kinds(classifier, raw_rules, tagsets):
 # --- the compiled shape --------------------------------------------------
 
 def test_corpus_shape(classifier):
-    assert len(classifier.rules) == 1764
-    assert len(classifier._bit) == 1554
-    assert len(classifier.relevant_keys) == 173
+    assert len(classifier.rules) == 1767
+    assert len(classifier._bit) == 1558
+    assert len(classifier.relevant_keys) == 174
 
 
 def test_attribute_keys_are_not_classifier_keys(classifier):
@@ -227,6 +227,13 @@ def test_no_rule_uses_the_unimplemented_syntax(raw_rules):
     ({'place': 'ocean'}, 'point', None, 'cat_geography_water_sea'),
     ({'place': 'archipelago'}, 'polygon', None, 'cat_geography_places_island'),
     ({'boundary': 'postal_code'}, 'polygon', None, 'cat_geography_boundaries_other'),
+    # A main station by DB's price class, with or without train=yes; a small station stays one.
+    ({'railway': 'station', 'public_transport': 'station', 'train': 'yes',
+      'railway:station_category': '2'}, 'point', None, 'cat_built_transport_station_major'),
+    ({'railway': 'station', 'public_transport': 'station', 'railway:station_category': '3'},
+     'polygon', None, 'cat_built_transport_station_major'),
+    ({'railway': 'station', 'public_transport': 'station', 'train': 'yes',
+      'railway:station_category': '6'}, 'point', None, 'cat_built_transport_station'),
 ])
 def test_worked_cases(classifier, tags, kind, cls, category):
     result = classifier.classify(classifier.tag_bits(tags), kind)

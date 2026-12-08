@@ -123,13 +123,14 @@ Evaluating a thousand rules per object in Python would be too slow, so `importer
 5. **Merge streets.** Union-find over named road ways that share an end node *and* a normalised name; no distance fallback, so same-named streets of neighbouring villages stay apart. One search object per connected component, with the class and category of its most important way (importance, then the class's `z_order` rank), so a named sidepath or crossing does not make the street a path. A way of importance 0 is not merged.
 6. **Merge places.** A place node is folded into the administrative area of its name that contains it: one search row with the area's polygon and the node's category, importance and centre.
 7. **id_object.** Each address is linked to the named object it sits on.
-8. **Places.** The address path ("Address path").
-9. **Dictionaries.** `osm_category_term` from the generated tree's names and terms; `osm_street` from the merged streets.
-10. **Bands.** The generalized tables ("Zoom bands"), then the water bands from the simplified osmdata set.
-11. **Order.** The full render tables are rewritten in Hilbert order of their bbox centres, so a tile reads contiguous pages.
-12. **Indexes**, over `import.index_workers` connections: partial GiST per layer where a layer's classes are a real subset of a table, trigram, phonetic and GIN indexes on the search tables.
-13. **Cluster** the band tables on their GiST index.
-14. **Drop working tables**, then **finish**: `SET LOGGED`, `VACUUM ANALYZE`, write `import_meta`, log what moved against the previous import, rename the schema without its leading `_`, and drop all but the two newest complete schemas of the area.
+8. **Merge objects.** A node inside an area of the same name and category is the same thing mapped twice (a station as a point and as its outline): one search row, the area's, with both OSM ids and the node's centre; the node's addresses follow it.
+9. **Places.** The address path ("Address path").
+10. **Dictionaries.** `osm_category_term` from the generated tree's names and terms; `osm_street` from the merged streets.
+11. **Bands.** The generalized tables ("Zoom bands"), then the water bands from the simplified osmdata set.
+12. **Order.** The full render tables are rewritten in Hilbert order of their bbox centres, so a tile reads contiguous pages.
+13. **Indexes**, over `import.index_workers` connections: partial GiST per layer where a layer's classes are a real subset of a table, trigram, phonetic and GIN indexes on the search tables.
+14. **Cluster** the band tables on their GiST index.
+15. **Drop working tables**, then **finish**: `SET LOGGED`, `VACUUM ANALYZE`, write `import_meta`, log what moved against the previous import, rename the schema without its leading `_`, and drop all but the two newest complete schemas of the area.
 
 A way that is both a border and something else (a river along a municipal boundary) is written twice: once as the border, once as itself. Border ways tagged `maritime=yes` are not drawn, so sea borders do not cross the water.
 

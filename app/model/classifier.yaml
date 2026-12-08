@@ -122,6 +122,13 @@
 - {match: landuse=orchard + polygon, category: cat_geography_landuse_orchard, class: cls_landcover_orchard}
 - {match: landuse=vineyard + polygon, category: cat_geography_landuse_orchard_vineyard, class: cls_landcover_orchard}
 
+# A major station: DB's price class 1-3 (`railway:station_category`, set on German stations),
+# a city's main station rather than a halt in its suburbs. Above the generated station rules,
+# which also miss the stations tagged without train=yes. "Bahnhof Kiel" means Kiel Hauptbahnhof.
+- {match: railway=station + railway:station_category=1, category: cat_built_transport_station_major}
+- {match: railway=station + railway:station_category=2, category: cat_built_transport_station_major}
+- {match: railway=station + railway:station_category=3, category: cat_built_transport_station_major}
+
 # A halt is also tagged as a station, and the station rule comes first in the generated file:
 # without this the halt would be filed as a plain station.
 - {match: public_transport=station + train=yes + railway=halt, category: cat_built_transport_station_stationtrainhalt, class: cls_poi_transport}
