@@ -88,16 +88,34 @@ def way_is_closed(way) -> bool:
     return way.nodes[0].ref == way.nodes[-1].ref
 
 
-def tags_imply_area(tags) -> bool:
+#: Closed highways that are areas without saying `area=yes`: a service area
+#: or rest area is never a loop.
+AREA_HIGHWAYS = frozenset({'services', 'rest_area'})
+
+
+def closed_way_is_line(classifier, bits: int, tags) -> bool:
+    """Whether a closed way is a line (the ways pass) or an area (the areas pass).
+
+    Both passes ask this one function, so every closed way is one object.
+    osmium builds an area from every closed way, and two answers that did
+    not agree wrote 1 443 ways on de_sh twice, a line and an area of the same
+    name -- "Autohof Neumünster" came back as two results.
+
+    The tags decide where they can: `area`, a key that only an area has, or
+    a highway, which is a loop (a turning circle, a race circuit) unless it
+    is a service area. Otherwise the classifier does: a line only if the
+    way has a line class and no area class. A way with neither, such as a
+    named substation, is an area: its polygon is what a click should hit.
+    """
     area = tags.get('area')
-    if area == 'yes':
-        return True
-    if area == 'no':
+    if area in ('yes', 'no'):
+        return area == 'no'
+    if tags.get('highway') in AREA_HIGHWAYS or any(key in tags for key in AREA_LIKE_KEYS):
         return False
-    if not any(key in tags for key in AREA_LIKE_KEYS):
-        return False
-    # A closed highway is a loop, not a plaza, unless it says otherwise.
-    return not ('highway' in tags and area != 'yes')
+    is_line = classifier.classify(bits, 'line').cls is not None
+    if 'highway' in tags:
+        return is_line
+    return is_line and classifier.classify(bits, 'polygon').cls is None
 
 
 # --- pass 0: relations ---------------------------------------------------
@@ -319,20 +337,6 @@ def line_dispatch(classifier, admin, tags, *, level, relevant, closed_area):
     return [(border, False), (own, True)]
 
 
-def drawn_as_line(classifier, bits: int, tags, result) -> bool:
-    """Whether a closed way the area builder turned into an area is the line
-    the ways pass already wrote.
-
-    osmium builds an area from every closed way. A closed road -- a loop, a
-    turning circle -- is a line to the ways pass (`tags_imply_area`), and as
-    an area it has no class, so it would be a second object in search, filed
-    as "other road": 697 of them on de_sh. An area that has a class of its own
-    stays, and so does one the tags call an area.
-    """
-    return (not tags_imply_area(tags) and result.cls is None
-            and classifier.classify(bits, 'line').cls is not None)
-
-
 def worth_keeping(result, tags) -> bool:
     """Whether the object produces any row at all.
 
@@ -404,7 +408,8 @@ def run_ways(extract: Path, schema: str, model_dir: Path, styles_dir: Path,
                 classifier, admin, tags,
                 level=boundaries.get(way.id),
                 relevant=_is_relevant(tags, keys),
-                closed_area=way_is_closed(way) and tags_imply_area(tags))
+                closed_area=way_is_closed(way) and not closed_way_is_line(
+                    classifier, classifier.tag_bits(tags), tags))
 
             if not writes:
                 continue
@@ -455,7 +460,7 @@ def run_areas(extract: Path, schema: str, model_dir: Path, styles_dir: Path) -> 
             result = classifier.classify(bits, 'polygon')
             if not worth_keeping(result, tags):
                 continue
-            if area.from_way() and drawn_as_line(classifier, bits, tags, result):
+            if area.from_way() and closed_way_is_line(classifier, bits, tags):
                 continue
             # Negative for relations, so a relation and a way with the same
             # id do not collide.
