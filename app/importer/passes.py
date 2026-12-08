@@ -159,13 +159,13 @@ class RenderSink:
             'label': TableWriter(conn, schema, t.OSM_LABEL, batch),
             'search': TableWriter(conn, schema, t.OSM_SEARCH_OBJECT, batch),
             'address': TableWriter(conn, schema, t.OSM_SEARCH_ADDRESS, batch),
-            'street_ends': TableWriter(conn, schema, t.STREET_ENDS, batch),
+            'line_ends': TableWriter(conn, schema, t.LINE_ENDS, batch),
         }
 
     def add(self, osm_id: int, result, tags: dict, wkb: str, kind: str,
             ends: tuple[int, int] | None = None, *, search: bool = True) -> None:
-        """`ends` marks a named street: its search row is the merged street,
-        built in post-processing, so it goes to the merge input instead.
+        """`ends` marks a named line of a merge class: its search row is the
+        merged line, built in post-processing, so it goes to the merge input instead.
 
         `search=False` writes the render row and nothing else. It is for the
         one object that is written twice: a way that is both an
@@ -200,8 +200,8 @@ class RenderSink:
             return
         centre = geom.label_anchor(plain)
         if ends is not None:
-            self.writers['street_ends'].add(
-                features.street_ends_row(osm_id, result, self._params, tags, *ends))
+            self.writers['line_ends'].add(
+                features.line_ends_row(osm_id, result, self._params, tags, *ends))
         elif name and result.importance != 0:
             # Importance 0 is "never found", whatever the name. An object
             # without a category (None) is still found by its name.
@@ -415,7 +415,7 @@ def run_ways(extract: Path, schema: str, model_dir: Path, styles_dir: Path,
 
             progress.keep()
             for result, search in writes:
-                # A named street's search row is the merged street, so it
+                # A named line's search row is the merged line, so it
                 # goes to the merge input instead. The end nodes are the
                 # whole of what the merge needs: it joins ways that share
                 # one and a normalized name. Importance 0 (a crossing that

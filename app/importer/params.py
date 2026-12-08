@@ -100,6 +100,7 @@ class Params:
         self.place_subdivide_vertices = int(places['subdivide_vertices'])
         self.place_area_share = float(places['area_share'])
         self.merge_classes = tuple(values['search']['merge_classes'])
+        self.street_classes = tuple(values['search']['street_classes'])
         self.polygon_simplify_m = float(values['search']['polygon_simplify_m'])
         shield = values['shield']
         self.shield = Shield(int(shield['max_chars']), float(shield['char_px']),
@@ -220,8 +221,20 @@ class Params:
 
     # --- class sets -----------------------------------------------------
 
+    def merge_group(self, cls: str) -> int | None:
+        """The index of the first `merge_classes` pattern `cls` matches.
+
+        Only ways of one group merge: a road and a stream of the same name
+        that share an end node at a ford stay two objects.
+        """
+        return next((i for i, pattern in enumerate(self.merge_classes)
+                     if fnmatch.fnmatchcase(cls, pattern)), None)
+
     def is_merge_class(self, cls: str) -> bool:
-        return any(fnmatch.fnmatchcase(cls, pattern) for pattern in self.merge_classes)
+        return self.merge_group(cls) is not None
+
+    def is_street_class(self, cls: str) -> bool:
+        return any(fnmatch.fnmatchcase(cls, pattern) for pattern in self.street_classes)
 
     def layer_class_sets(self, known: set[str]) -> list[tuple[str, frozenset[str]]]:
         """Each layer of styles/layers.yaml with its globs expanded.

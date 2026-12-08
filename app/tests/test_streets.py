@@ -110,7 +110,7 @@ def test_union_find_handles_repeated_unions():
 @pytest.fixture
 def merge_schema(db, temp_schema):
     from importer import tables as t
-    for table in (t.OSM_LINE, t.STREET_ENDS, t.OSM_SEARCH_OBJECT):
+    for table in (t.OSM_LINE, t.LINE_ENDS, t.OSM_SEARCH_OBJECT):
         db.execute(t.ddl(temp_schema, table))
     return temp_schema
 
@@ -122,18 +122,19 @@ def add_way(db, schema, params, osm_id, cls, category, n1, n2, name='Kölner Str
     db.execute(f'insert into {schema}.osm_line (osm_id, class, name, z_order, minzoom, geom) '
                f"values (%s, %s, %s, 0, 0, st_geomfromtext('LINESTRING({x} 0, {x + 10} 0)', 3857))",
                (osm_id, cls, name))
-    db.execute(f'insert into {schema}._street_ends values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)',
+    db.execute(f'insert into {schema}._line_ends values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)',
                (osm_id, name, search_name, text.phonetic(search_name),
-                text.phonetic_tokens(search_name), cls, category, params.rank(cls), n1, n2))
+                text.phonetic_tokens(search_name), cls, category, params.rank(cls),
+                params.merge_group(cls), n1, n2))
 
 
 def merge(schema, classifier) -> int:
-    # The import's connection: merge_streets reads through a named cursor, which needs a
+    # The import's connection: merge_lines reads through a named cursor, which needs a
     # transaction, and the db fixture's connection is autocommit.
     from importer import postprocess
     from lib import db as db_module
     with db_module.connection() as conn:
-        return postprocess.merge_streets(conn, schema, classifier)
+        return postprocess.merge_lines(conn, schema, classifier)
 
 
 def merged(db, schema):
@@ -169,3 +170,21 @@ def test_a_bridge_does_not_give_the_street_its_class(db, merge_schema, classifie
     add_way(db, merge_schema, params, 2, 'cls_road_primary', 'cat_built_roads_primary', 20, 30)
     assert merge(merge_schema, classifier) == 1
     assert merged(db, merge_schema) == [('cat_built_roads_primary', 'cls_road_primary', 2)]
+
+
+def test_a_river_of_several_ways_is_one_object(db, merge_schema, classifier, params):
+    """A river split into 40 ways was 40 hits."""
+    for osm_id in (1, 2, 3):
+        add_way(db, merge_schema, params, osm_id, 'cls_waterway_river',
+                'cat_geography_water_river_river', osm_id * 10, osm_id * 10 + 10, name='Stör')
+    assert merge(merge_schema, classifier) == 1
+    assert merged(db, merge_schema) == [('cat_geography_water_river_river', 'cls_waterway_river', 3)]
+
+
+def test_a_road_and_a_stream_of_one_name_stay_apart(db, merge_schema, classifier, params):
+    """They share an end node at a ford. Merged, the stream would be part of a
+    street, and osm_street would offer it to the address search."""
+    add_way(db, merge_schema, params, 1, 'cls_road_minor', 'cat_built_roads_minor', 10, 20, name='Mühlbach')
+    add_way(db, merge_schema, params, 2, 'cls_waterway_stream', 'cat_geography_water_stream_stream',
+            20, 30, name='Mühlbach')
+    assert merge(merge_schema, classifier) == 2
