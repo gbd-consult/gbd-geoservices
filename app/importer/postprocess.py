@@ -152,7 +152,7 @@ def build_bands(conn, schema: str, params) -> dict[str, int]:
     return counts
 
 
-# --- street merge --------------------------------------------------------
+# --- line merge ----------------------------------------------------------
 
 class UnionFind:
     """Path-halving union-find over way ids."""
@@ -200,24 +200,30 @@ def components(rows) -> dict[int, int]:
     return {osm_id: union.find(osm_id) for osm_id in union.parent}
 
 
-def merge_streets(conn, schema: str, classifier) -> int:
-    """One osm_search_object row per connected, same-named run of street."""
-    with conn.cursor(name='street_ends') as cursor:
-        cursor.execute(sql.SQL('select osm_id, search_name, n1, n2 from {}').format(
-            _table(schema, '_street_ends')))
-        assignment = components(cursor)
+def merge_lines(conn, schema: str, classifier) -> int:
+    """One osm_search_object row per connected, same-named run of a merge class.
+
+    Streets, rivers, railways: `search.merge_classes`. Ways join only within
+    one pattern of it (`Params.merge_group`), so a river and the canal of its
+    name are one object, a road and the stream of its name two.
+    """
+    with conn.cursor(name='line_ends') as cursor:
+        cursor.execute(sql.SQL('select osm_id, search_name, merge_group, n1, n2 from {}').format(
+            _table(schema, '_line_ends')))
+        assignment = components((osm_id, (name, group), n1, n2)
+                                for osm_id, name, group, n1, n2 in cursor)
     if not assignment:
         return 0
 
     conn.execute(sql.SQL(
         'create unlogged table {} (osm_id bigint, component bigint)').format(
-        _table(schema, '_street_component')))
+        _table(schema, '_line_component')))
     with conn.cursor().copy(sql.SQL('copy {} (osm_id, component) from stdin').format(
-            _table(schema, '_street_component'))) as copy:
+            _table(schema, '_line_component'))) as copy:
         for osm_id, component in assignment.items():
             copy.write(f'{osm_id}\t{component}\n')
     conn.execute(sql.SQL('create index on {} (osm_id)').format(
-        _table(schema, '_street_component')))
+        _table(schema, '_line_component')))
 
     # The category tree, so the merged row carries the same expanded
     # categories and importance a per-object row would.
@@ -266,8 +272,8 @@ def merge_streets(conn, schema: str, classifier) -> int:
                st_lineinterpolatepoint(st_geometryn(m.geom, 1), 0.5), null
         from merged m left join {expanded} x on x.category = m.category
         where x.importance is distinct from 0
-    """).format(component=_table(schema, '_street_component'),
-                ends=_table(schema, '_street_ends'),
+    """).format(component=_table(schema, '_line_component'),
+                ends=_table(schema, '_line_ends'),
                 lines=_table(schema, 'osm_line'),
                 expanded=_table(schema, '_category_expanded'),
                 target=_table(schema, 'osm_search_object')))
@@ -360,13 +366,13 @@ def _terms(classifier, node_id: str, language: str) -> list[str]:
 
 
 def search_counts(conn, schema: str) -> dict[str, int]:
-    """The rows search reads: objects (merged streets and places included) and addresses."""
+    """The rows search reads: objects (merged lines and places included) and addresses."""
     return {name: conn.execute(sql.SQL('select count(*) from {}').format(_table(schema, table))).fetchone()[0]
             for name, table in (('objects', 'osm_search_object'), ('addresses', 'osm_search_address'))}
 
 
 def drop_working_tables(conn, schema: str) -> None:
-    for name in ('_street_ends', '_street_component', '_category_expanded'):
+    for name in ('_line_ends', '_line_component', '_category_expanded'):
         conn.execute(sql.SQL('drop table if exists {}').format(_table(schema, name)))
     conn.commit()
 

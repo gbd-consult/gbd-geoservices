@@ -238,7 +238,7 @@ def band_table(base: str, suffix: str) -> Table:
 
 OSM_SEARCH_OBJECT = Table('osm_search_object', (
     ('id', 'serial primary key'),
-    ('osm_ids', 'bigint[] not null'),        # several for a merged street
+    ('osm_ids', 'bigint[] not null'),        # several for a merged line
     ('name', 'text not null'),               # no row without a name
     ('search_name', 'text'),
     ('search_text', 'text'),
@@ -369,10 +369,10 @@ OSM_PLACE_NAME = Table('osm_place_name', (
 SEARCH_TABLES = (OSM_SEARCH_OBJECT, OSM_SEARCH_ADDRESS, OSM_CATEGORY_TERM, OSM_STREET,
                  OSM_PLACE_NAME)
 
-#: Written by the ways pass, read by the street merge, dropped afterwards.
+#: Written by the ways pass, read by the line merge, dropped afterwards.
 #: search_name and phon_name are computed in Python during the pass, which
 #: is how the merged rows carry them without a SQL phonetic function.
-STREET_ENDS = Table('_street_ends', (
+LINE_ENDS = Table('_line_ends', (
     ('osm_id', 'bigint not null'),
     ('name', 'text not null'),
     ('search_name', 'text not null'),
@@ -380,7 +380,8 @@ STREET_ENDS = Table('_street_ends', (
     ('phon_words', 'text[]'),
     ('class', 'text not null'),
     ('category', 'text'),        # carried so the merged row needs no reclassification
-    ('rank', 'smallint not null'),  # z_order's class rank, the tie-break between ways of a street
+    ('rank', 'smallint not null'),  # z_order's class rank, the tie-break between ways of a line
+    ('merge_group', 'smallint not null'),  # Params.merge_group: only ways of one group merge
     ('n1', 'bigint not null'),
     ('n2', 'bigint not null'),
 ))

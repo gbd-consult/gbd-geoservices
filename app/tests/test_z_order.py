@@ -88,8 +88,13 @@ def test_building_height(params):
 def test_merge_classes(params):
     assert params.is_merge_class('cls_road_primary')
     assert params.is_merge_class('cls_road_minor_bridge')
-    assert not params.is_merge_class('cls_waterway_river')
+    assert params.is_merge_class('cls_waterway_river')
+    assert params.is_merge_class('cls_rail_rail_bridge')
     assert not params.is_merge_class('cls_building')
+    assert not params.is_street_class('cls_waterway_river')
+    # A road and a stream of one name never merge, whatever nodes they share.
+    assert params.merge_group('cls_road_minor') == params.merge_group('cls_road_primary_bridge')
+    assert params.merge_group('cls_road_minor') != params.merge_group('cls_waterway_stream')
 
 
 def test_layer_class_sets_expand_globs(params, classifier):

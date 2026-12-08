@@ -15,7 +15,7 @@ pytest.importorskip('psycopg', reason='psycopg is installed in the container')
 
 from importer import tables as t  # noqa: E402
 
-ALL = (*t.RENDER_TABLES, *t.SEARCH_TABLES, t.STREET_ENDS, t.IMPORT_META,
+ALL = (*t.RENDER_TABLES, *t.SEARCH_TABLES, t.LINE_ENDS, t.IMPORT_META,
        *(t.band_table(base, band) for base in t.BANDED for band in ('_z12', '_z9', '_z6')))
 
 

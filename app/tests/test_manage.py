@@ -336,7 +336,7 @@ def test_the_summary_counts_the_features_of_the_three_passes(tmp_path):
     pbf.write_bytes(b'x' * 2_500_000)
     result = {'timings': {'total': 10.0},
               'counts': {'nodes': {'point': 100, 'search': 7},
-                         'ways': {'line': 300, 'street_ends': 9},
+                         'ways': {'line': 300, 'line_ends': 9},
                          'areas': {'polygon': 400, 'building': 200},
                          # Links to places, not rows: the summary must not report these.
                          'places': {'objects': 50, 'addresses': 60},
@@ -378,9 +378,9 @@ def test_the_steps_are_numbered_out_of_the_steps_that_run(caplog):
     for water, total in ((True, 17), (False, 15)):
         names = run.STEPS if water else tuple(n for n in run.STEPS if n not in run.WATER_STEPS)
         step = run.Steps(names)
-        with caplog.at_level(logging.INFO, logger='importer'), step('merge streets'):
+        with caplog.at_level(logging.INFO, logger='importer'), step('merge lines'):
             pass
-        assert f'[5/{total}] merge streets ...' in caplog.text if water else \
-            f'[4/{total}] merge streets ...' in caplog.text
-        assert 'merge streets' in step.timings
+        assert f'[5/{total}] merge lines ...' in caplog.text if water else \
+            f'[4/{total}] merge lines ...' in caplog.text
+        assert 'merge lines' in step.timings
         caplog.clear()

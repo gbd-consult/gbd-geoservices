@@ -170,7 +170,7 @@ def search_row(osm_id: int, result: Result, params: Params, tags: Mapping[str, s
                geometry, kind: str, centre) -> tuple:
     """An osm_search_object row, in 4326.
 
-    Only named objects get one (plus merged streets, which post-processing
+    Only named objects get one (plus merged lines, which post-processing
     builds), so `name` is never NULL here.
     """
     name = tags.get('name')
@@ -217,9 +217,9 @@ def address_row(osm_id: int, tags: Mapping[str, str], centre, category: str | No
     )
 
 
-def street_ends_row(osm_id: int, result: Result, params: Params, tags: Mapping[str, str],
+def line_ends_row(osm_id: int, result: Result, params: Params, tags: Mapping[str, str],
                     first_node: int, last_node: int) -> tuple:
-    """A row for the street merge input.
+    """A row for the line merge input.
 
     The normalized and phonetic forms are computed here, while the object is
     in hand, so the merged rows post-processing creates carry them without a
@@ -230,7 +230,7 @@ def street_ends_row(osm_id: int, result: Result, params: Params, tags: Mapping[s
     search_name = text.expand_street(name)
     return (osm_id, name, search_name, text.phonetic(search_name),
             text.phonetic_tokens(search_name), result.cls, result.category,
-            params.rank(result.cls), first_node, last_node)
+            params.rank(result.cls), params.merge_group(result.cls), first_node, last_node)
 
 
 def explode(osm_id: int, result: Result, params: Params, tags: Mapping[str, str],

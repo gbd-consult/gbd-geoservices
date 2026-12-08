@@ -48,7 +48,7 @@ class ClassDriftError(RuntimeError):
 
 
 #: The steps of `import_area`, in order; the two water steps only with water.
-STEPS = ('schema', 'passes', 'water', 'contours', 'merge streets', 'merge places', 'id_object', 'places',
+STEPS = ('schema', 'passes', 'water', 'contours', 'merge lines', 'merge places', 'id_object', 'places',
          'dictionaries', 'bands', 'water bands', 'icons', 'order', 'indexes', 'cluster',
          'drop working tables', 'finish')
 WATER_STEPS = ('water', 'water bands')
@@ -156,10 +156,10 @@ def render_tables(params) -> list:
 def all_tables(params) -> list:
     """Everything the passes write, including the merge input.
 
-    _street_ends is created with the rest and dropped after the merge; it is
+    _line_ends is created with the rest and dropped after the merge; it is
     a working table, not a product.
     """
-    return [*render_tables(params), *t.SEARCH_TABLES, t.STREET_ENDS, t.IMPORT_META]
+    return [*render_tables(params), *t.SEARCH_TABLES, t.LINE_ENDS, t.IMPORT_META]
 
 
 def create_tables(conn, schema: str, tables: list) -> None:
@@ -256,8 +256,8 @@ def import_area(extract: Path, area: str, *, params=None, water: bool = True,
                     counts['water'] = load_water(conn, schema, extract, params)
             with step('contours'):
                 counts['contours'] = load_contours(conn, schema, extract, params)
-            with step('merge streets'):
-                counts['merged_streets'] = postprocess.merge_streets(conn, schema, classifier)
+            with step('merge lines'):
+                counts['merged_lines'] = postprocess.merge_lines(conn, schema, classifier)
             with step('merge places'):
                 counts['merged_places'] = places.merge_nodes(conn, schema)
             with step('id_object'):
@@ -266,7 +266,7 @@ def import_area(extract: Path, area: str, *, params=None, water: bool = True,
                 counts['places'] = places.resolve(conn, schema, params)
             with step('dictionaries'):
                 street_classes = [cls for cls in classifier.classes
-                                  if params.is_merge_class(cls)]
+                                  if params.is_street_class(cls)]
                 counts['dictionaries'] = postprocess.build_dictionaries(
                     conn, schema, classifier, config.opt('languages', ['de', 'en']),
                     street_classes)
