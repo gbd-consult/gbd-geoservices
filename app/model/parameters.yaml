@@ -92,8 +92,9 @@ search:
   # Line classes whose named ways are merged into one search object per connected run of a
   # name: a river split into 40 ways is one hit, not 40. The merge joins ways that share an
   # end node and a normalised name, so two "Mühlbach" in different valleys stay apart.
-  merge_classes: [cls_road_*, cls_waterway_*, cls_rail_*, cls_aeroway_*, cls_ferry,
-                  cls_public_transport_path, cls_poi_leisure]   # platforms, running tracks
+  # cls_poi_sights: abandoned railways; cls_poi_leisure: running tracks; only their ways merge.
+  merge_classes: [cls_road_*, cls_waterway_*, cls_rail_*, cls_transit_*, cls_aeroway_*, cls_ferry,
+                  cls_public_transport_path, cls_poi_leisure, cls_poi_sights]
   # The merged lines that are streets: osm_street, the dictionary the address search matches
   # a street against, takes only these, or a stream called Mühlbach comes back as a street.
   street_classes: [cls_road_*]
