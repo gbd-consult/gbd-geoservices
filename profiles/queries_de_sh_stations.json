@@ -1,0 +1,44 @@
+[
+ {
+  "id": "station_hbf",
+  "mode": "phrase",
+  "query": "Kiel Hbf",
+  "expect": "Kiel Hauptbahnhof"
+ },
+ {
+  "id": "station_hauptbahnhof_first",
+  "mode": "phrase",
+  "query": "Hauptbahnhof Kiel",
+  "expect": "Kiel Hauptbahnhof"
+ },
+ {
+  "id": "station_full",
+  "mode": "phrase",
+  "query": "Kiel Hauptbahnhof",
+  "expect": "Kiel Hauptbahnhof"
+ },
+ {
+  "id": "station_bahnhof",
+  "mode": "phrase",
+  "query": "Bahnhof Kiel",
+  "expect": "Kiel Hauptbahnhof"
+ },
+ {
+  "id": "station_hbf_luebeck",
+  "mode": "phrase",
+  "query": "Lübeck Hbf",
+  "expect": "Lübeck Hauptbahnhof"
+ },
+ {
+  "id": "station_town",
+  "mode": "phrase",
+  "query": "Neumünster Bahnhof",
+  "expect": "Neumünster"
+ },
+ {
+  "id": "station_bhf",
+  "mode": "phrase",
+  "query": "Bhf Husum",
+  "expect": "Husum"
+ }
+]

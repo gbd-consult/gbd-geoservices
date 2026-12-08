@@ -188,3 +188,49 @@ def test_a_road_and_a_stream_of_one_name_stay_apart(db, merge_schema, classifier
     add_way(db, merge_schema, params, 2, 'cls_waterway_stream', 'cat_geography_water_stream_stream',
             20, 30, name='Mühlbach')
     assert merge(merge_schema, classifier) == 2
+
+
+# --- a node folded into the area of its name and category ----------------
+
+@pytest.fixture
+def twin_schema(db, temp_schema):
+    from importer import tables as t
+    for table in (t.OSM_SEARCH_OBJECT, t.OSM_SEARCH_ADDRESS):
+        db.execute(t.ddl(temp_schema, table))
+    return temp_schema
+
+
+def add_object(db, schema, osm_id, name, category, geometry):
+    column = 'geom_point' if geometry.startswith('POINT') else 'geom_polygon'
+    return db.execute(
+        f'insert into {schema}.osm_search_object (osm_ids, name, search_name, search_text, '
+        f'categories, category, {column}, geom_center, tags) '
+        f"values (%s, %s, lower(%s), lower(%s), %s, %s, st_geomfromtext(%s, 4326), "
+        f"st_pointonsurface(st_geomfromtext(%s, 4326)), %s) returning id",
+        ([osm_id], name, name, name, [category], category, geometry, geometry,
+         f'{{"name": "{name}"}}')).fetchone()[0]
+
+
+def test_a_station_mapped_as_node_and_area_is_one_object(db, twin_schema):
+    """"Neumünster Bahnhof" was the station three times: a node and its outline
+    (and the outline once more as a line, the other import fix)."""
+    from importer import postprocess
+    from lib import db as db_module
+    station = 'cat_built_transport_station'
+    area = add_object(db, twin_schema, 2, 'Neumünster', station,
+                      'MULTIPOLYGON(((10 54, 10.01 54, 10.01 54.01, 10 54.01, 10 54)))')
+    node = add_object(db, twin_schema, 1, 'Neumünster', station, 'POINT(10.005 54.005)')
+    # Same name, other category: a shop in a mall of its name stays a shop.
+    add_object(db, twin_schema, 3, 'Neumünster', 'cat_poi_shopping', 'POINT(10.006 54.006)')
+    # Same name and category, outside: another station.
+    add_object(db, twin_schema, 4, 'Neumünster', station, 'POINT(11 54)')
+    db.execute(f'insert into {twin_schema}.osm_search_address (osm_id, street, search_street, '
+               f"housenumber, geom, id_object) values (1, 'Bahnhofstraße', 'bahnhofstrasse', '1', "
+               f"st_geomfromtext('POINT(10.005 54.005)', 4326), %s)", (node,))
+    with db_module.connection() as conn:
+        assert postprocess.merge_node_into_area(conn, twin_schema) == 1
+    rows = db.execute(f'select id, osm_ids, category, st_astext(geom_center) '
+                      f'from {twin_schema}.osm_search_object order by id').fetchall()
+    assert [r[1] for r in rows] == [[2, 1], [3], [4]]
+    assert rows[0][0] == area and rows[0][3] == 'POINT(10.005 54.005)'
+    assert db.execute(f'select id_object from {twin_schema}.osm_search_address').fetchone()[0] == area
