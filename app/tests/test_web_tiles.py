@@ -392,7 +392,11 @@ def test_metadata_lists_what_is_compiled(served):
     assert themes
     assert 'std' in {entry['id'] for entry in themes}
     for entry in themes:
-        assert set(entry) == {'id', 'palette', 'detail'}
+        assert set(entry) == {'id', 'palette', 'detail', 'palette_names', 'palette_descriptions',
+                              'detail_names', 'detail_descriptions'}
+    dark_max = next(entry for entry in themes if entry['id'] == 'dark_max')
+    assert dark_max['palette_names']['en'] == 'Dark'
+    assert dark_max['detail_names']['de'] == 'Maximal'
 
 
 def test_a_theme_name_splits_into_palette_and_detail(served):

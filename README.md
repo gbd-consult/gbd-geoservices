@@ -167,7 +167,28 @@ A client sends the key as `Authorization: Bearer <key>` or as `?key=<key>` (the 
 
 ## Raster API
 
-Map tiles need a key with the `tiles` scope. A theme is a color scheme (`default`, `light`, `dark`, `hico`, `grayscale`, `sepia`, `atkis`, `flora`) and a level of detail (`min`, `nav`, `std`, `max`, `topographic`, `vegetation`). In a URL it is `<color>_<detail>`, leaving out `default` and `std`: `std` (the default map), `max`, `dark`, `dark_min`. `default` and `std` are never spelled out, so `default_max` and `dark_std` are not names. `/metadata` lists the themes and grids a server serves.
+Map tiles need a key with the `tiles` scope. A theme is a color scheme (`default`, `light`, `dark`, `hico`, `grayscale`, `sepia`, `atkis`, `flora`) and a level of detail (`min`, `nav`, `std`, `max`, `topographic`, `vegetation`, `overlay`). In a URL it is `<color>_<detail>`, leaving out `default` and `std`: `std` (the default map), `max`, `dark`, `dark_min`. `default` and `std` are never spelled out, so `default_max` and `dark_std` are not names. `/metadata` lists the themes and grids a server serves, each theme with its color scheme's and level of detail's name and description in German and English (`palette_names`, `palette_descriptions`, `detail_names`, `detail_descriptions`), for a client's theme switcher.
+
+| Color scheme | Name (de / en) | |
+|---|---|---|
+| `default` | Standard / Standard | the familiar OpenStreetMap colours, after OpenStreetMap Carto |
+| `light` | Hell / Light | the standard colours lifted towards white, as a background for data of your own |
+| `dark` | Dunkel / Dark | a dark background with light labels |
+| `hico` | Hoher Kontrast / High contrast | strong, saturated colours on white |
+| `grayscale` | Graustufen / Grayscale | the standard colours in shades of grey |
+| `sepia` | Sepia (Brauntöne) / Sepia (brown tones) | the standard colours in brown tones on paper colour |
+| `atkis` | ATKIS / ATKIS | the colours of the official topographic map 1:25 000 (AdV's ATKIS SK25), for `topographic` |
+| `flora` | Naturfarben (Flora) / Natural colours (Flora) | vegetation coloured by formation, everything else pale, for `vegetation` |
+
+| Level of detail | Name (de / en) | What it draws |
+|---|---|---|
+| `min` | Minimal / Minimal | water, residential areas, the road network down to residential streets with names and numbers, place names down to villages, national and state borders. Left out against `std`: buildings, landcover (wood, meadow, farmland), all other land use (industrial, commercial, schools, cemeteries ...), protected areas, rail, tram and underground, service roads, tracks, cycle and footpaths, streams and ditches, airports, ferries, district and municipal borders, the names of hamlets and suburbs, and all icons |
+| `nav` | Navigation / Navigation | every street including service roads, ferries, street names and numbers, buildings with house numbers, rail, water and built-up areas, place names down to hamlets; no landcover, paths or icons |
+| `std` | Standard / Standard | the complete map, with the icons of major and everyday destinations (importance 60 and up) from z17 and their names from z18 |
+| `max` | Maximal / Maximal | `std` plus contour lines (1000 m from z9 down to 50 m from z13) and many more icons: neighbourhood and incidental destinations too (importance 20 and up), with names from z18, the most important from z15 |
+| `topographic` | Topographisch / Topographic | `std` with contour lines, without tracks, paths, protected-area, district and municipal borders, which would cross them |
+| `vegetation` | Vegetation / Vegetation | every vegetation unit, water and protected areas, with only the larger roads, rail, borders and place names down to villages; no buildings, no icons |
+| `overlay` | Overlay / Overlay | transparent, to lay over an aerial image: only streets with names and numbers, house numbers and place names; request PNG |
 
 | URL | |
 |---|---|

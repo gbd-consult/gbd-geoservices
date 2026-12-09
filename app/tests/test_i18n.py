@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 import yaml
+from conftest import STYLES
 
 from lib import config, i18n
 
@@ -44,3 +45,12 @@ def test_a_language_without_texts_is_not_offered(monkeypatch):
     monkeypatch.setitem(config.load(), 'languages', ['de', 'xx', 'en'])
     assert i18n.languages() == ['de', 'en']
     assert i18n.pick('xx') == 'de'
+
+
+def test_every_palette_and_detail_has_a_name_and_description():
+    """`/metadata` names each theme's palette and detail from the catalogue;
+    a palette or detail added without texts would fail it with a KeyError."""
+    for kind, path in (('palette', 'palettes.yaml'), ('detail', 'details.yaml')):
+        for name in yaml.safe_load((STYLES / path).read_text()):
+            for text in ('name', 'description'):
+                assert f'{kind}.{name}.{text}' in i18n.messages(), f'{kind}.{name}.{text}'

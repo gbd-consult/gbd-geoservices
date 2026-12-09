@@ -180,7 +180,16 @@ def collect_metadata(base: str) -> dict:
 
 def _theme(name: str) -> dict:
     palette, _, detail = name.partition('_')
-    return {'id': serving.url_name(name), 'palette': palette, 'detail': detail}
+    return {'id': serving.url_name(name), 'palette': palette, 'detail': detail,
+            'palette_names': _texts(f'palette.{palette}.name'),
+            'palette_descriptions': _texts(f'palette.{palette}.description'),
+            'detail_names': _texts(f'detail.{detail}.name'),
+            'detail_descriptions': _texts(f'detail.{detail}.description')}
+
+
+def _texts(message_id: str) -> dict[str, str]:
+    """`message_id` in every served language, as the categories' `names` are."""
+    return {lang: i18n.t(message_id, lang) for lang in i18n.languages()}
 
 
 def services(base: str, grids: dict) -> list[dict]:

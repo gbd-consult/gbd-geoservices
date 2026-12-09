@@ -405,7 +405,7 @@ WMS (`web/wms.py`) renders a GetMap as one image on a pooled Map, resized to WID
 `web/meta.py`. `/metadata` is the one document a client reads first, the same for every caller:
 
 - `version`, `area`, `date` (the extract's), `bounds` (WGS 84, from `import_meta.bbox_3857`), `attribution` (OpenMapTiles' and OpenStreetMap's, and Copernicus's where the schema has contours), `attribution_short` (the same, shortened for a map's corner);
-- `themes`: `{id, palette, detail}`, `id` the URL name;
+- `themes`: `{id, palette, detail, palette_names, palette_descriptions, detail_names, detail_descriptions}`, `id` the URL name, the texts `{<lang>: text}` from `lib/messages.yaml` (`palette.<id>.*`, `detail.<id>.*`; `test_i18n.py` requires them for every palette and detail);
 - `grids`: `{id, crs, minzoom, maxzoom}`;
 - `categories`: the generated tree, `{id, names: {<lang>: name}, icon, subcategories}`, names in every language of the `languages` option, without the search terms;
 - `services`: links `{rel, href, templated?, method?, formats?}` -- `tiles`, `wmts-tiles`, `wmts`, `search`, `search-count`, `icon`, `legend`, `status` -- absolute, with RFC 6570 placeholders (`{theme}`, `{z}`, `{format}`) where `templated` is true. Tile links need `?key=` added.
