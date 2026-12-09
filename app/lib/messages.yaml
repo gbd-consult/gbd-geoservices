@@ -766,50 +766,50 @@ legend.subway_stop:
 
 # A theme's palette and detail as `/metadata` names and describes them
 # (`web/meta.py`): `palette.<id>.*` for every palette of styles/palettes.yaml,
-# `detail.<id>.*` for every detail of styles/details.yaml. The descriptions
-# say what a detail draws in terms of styles/details.yaml; change them with it.
+# `detail.<id>.*` for every detail of styles/details.yaml. A client shows a
+# description as a tooltip: one short sentence; change it with details.yaml.
 palette.default.name:
   de: Standard
   en: Standard
 palette.default.description:
-  de: Die gewohnten OpenStreetMap-Farben, nach OpenStreetMap Carto.
-  en: The familiar OpenStreetMap colours, after OpenStreetMap Carto.
+  de: Die Standardfarben.
+  en: The standard colours.
 palette.light.name:
   de: Hell
   en: Light
 palette.light.description:
-  de: Die Standardfarben zu Weiß hin aufgehellt; zurückhaltend, als Hintergrund für eigene Daten.
-  en: The standard colours lifted towards white; subdued, as a background for data of your own.
+  de: Die Standardfarben zu Weiß hin aufgehellt; zurückhaltend.
+  en: The standard colours lifted towards white; subdued.
 palette.dark.name:
   de: Dunkel
   en: Dark
 palette.dark.description:
-  de: Dunkler Grund mit hellen Beschriftungen, für dunkle Oberflächen.
-  en: A dark background with light labels, for dark interfaces.
+  de: Dunkler Grund mit hellen Beschriftungen.
+  en: A dark background with light labels.
 palette.hico.name:
   de: Hoher Kontrast
   en: High contrast
 palette.hico.description:
-  de: Kräftige, gesättigte Farben auf weißem Grund, für gute Lesbarkeit.
-  en: Strong, saturated colours on white, for legibility.
+  de: Kräftige, gesättigte Farben auf weißem Grund.
+  en: Strong, saturated colours on white.
 palette.grayscale.name:
   de: Graustufen
   en: Grayscale
 palette.grayscale.description:
-  de: Die Standardfarben in Grautönen; neutral, auch für den Schwarzweißdruck.
-  en: The standard colours in shades of grey; neutral, also for black-and-white printing.
+  de: Die Standardfarben in Grautönen; neutral, für den Schwarzweißdruck.
+  en: The standard colours in shades of grey; neutral, for black-and-white printing.
 palette.sepia.name:
   de: Sepia (Brauntöne)
   en: Sepia (brown tones)
 palette.sepia.description:
-  de: Die Standardfarben in Brauntönen auf Papierfarbe, im Stil alter Karten.
-  en: The standard colours in brown tones on paper colour, in the style of old maps.
+  de: Die Standardfarben in Brauntönen auf Papierfarbe.
+  en: The standard colours in brown tones on paper colour.
 palette.atkis.name:
   de: ATKIS
   en: ATKIS
 palette.atkis.description:
-  de: Die Farben der amtlichen topographischen Karte 1:25 000 (ATKIS-Signaturenkatalog SK25 der AdV). Gedacht für die Detailstufe „Topographisch“.
-  en: The colours of the official German topographic map 1:25,000 (the AdV's ATKIS signature catalogue SK25). Meant for the "Topographic" detail.
+  de: Die Farben topographischen Karte 1:25 000. Gedacht für die Detailstufe „Topographisch“.
+  en: The colours of the topographic map 1:25,000. Meant for the "Topographic" detail.
 palette.flora.name:
   de: Naturfarben (Flora)
   en: Natural colours (Flora)
@@ -821,41 +821,41 @@ detail.min.name:
   de: Minimal
   en: Minimal
 detail.min.description:
-  de: "Nur das Nötigste: Gewässer, Wohngebiete, das Straßennetz bis zu den Wohnstraßen mit Namen und Nummern, Ortsnamen bis zu den Dörfern, Staats- und Landesgrenzen. Gegenüber „Standard“ fehlen Gebäude, Landbedeckung (Wald, Wiese, Acker ...), alle übrige Landnutzung (Industrie, Gewerbe, Schulen, Friedhöfe ...), Schutzgebiete, Eisenbahn, Straßen- und U-Bahn, Zufahrten, Wirtschafts-, Rad- und Fußwege, Bäche und Gräben, Flughäfen, Fähren, Kreis- und Gemeindegrenzen, Namen von Weilern und Ortsteilen und alle Symbole (POIs)."
-  en: "Only the essentials: water, residential areas, the road network down to residential streets with their names and numbers, place names down to villages, national and state borders. Compared with \"Standard\" it leaves out buildings, landcover (wood, meadow, farmland ...), all other land use (industrial, commercial, schools, cemeteries ...), protected areas, rail, tram and underground, service roads, tracks, cycle and footpaths, streams and ditches, airports, ferries, district and municipal borders, the names of hamlets and suburbs, and all symbols (POIs)."
+  de: "Nur Gewässer, Straßen, Ortsnamen und Grenzen – ohne Gebäude, Landbedeckung, Bahn und Symbole."
+  en: "Only water, roads, place names and borders – no buildings, landcover, rail or icons."
 detail.nav.name:
   de: Navigation
   en: Navigation
 detail.nav.description:
-  de: "Was die Navigation auf der Straße braucht: jede Straße einschließlich Zufahrten, Fähren, Straßennamen und -nummern, Gebäude mit Hausnummern, Eisenbahn, Gewässer und Siedlungsflächen zur Orientierung, Ortsnamen bis zu den Weilern. Keine Landbedeckung, keine Wege, keine Symbole."
-  en: "What navigation on the road needs: every street including service roads, ferries, street names and numbers, buildings with house numbers, rail, water and built-up areas for orientation, place names down to hamlets. No landcover, no paths, no symbols."
+  de: "Alle Straßen mit Namen und Nummern, Gebäude mit Hausnummern – ohne Landbedeckung, Wege und Symbole."
+  en: "Every street with names and numbers, buildings with house numbers – no landcover, paths or icons."
 detail.std.name:
   de: Standard
   en: Standard
 detail.std.description:
-  de: "Die vollständige Karte: Landbedeckung und Landnutzung, Gewässer, alle Straßen und Wege, Bahnen, Flughäfen, Gebäude, Schutzgebiete, Grenzen bis zur Gemeinde, alle Ortsnamen und die Symbole wichtiger Ziele und Alltagsziele ab Zoomstufe 17, mit Namen ab 18."
-  en: "The complete map: landcover and land use, water, every road and path, rail, airports, buildings, protected areas, borders down to municipalities, every place name, and the symbols of major and everyday destinations from zoom 17, with their names from 18."
+  de: "Die vollständige Karte, mit Symbolen wichtiger Ziele ab Zoomstufe 17."
+  en: "The complete map, with icons of important places from zoom 17."
 detail.max.name:
   de: Maximal
   en: Maximal
 detail.max.description:
-  de: "Alles aus „Standard“, dazu Höhenlinien (1000 m ab Zoomstufe 9 bis 50 m ab 13) und weit mehr Symbole: auch die Ziele der Nachbarschaft und Nebensächliches, mit Namen, und die wichtigsten schon ab Zoomstufe 15."
-  en: "Everything in \"Standard\", plus contour lines (1000 m from zoom 9 down to 50 m from 13) and many more symbols: neighbourhood and incidental destinations too, with their names, and the most important ones from zoom 15."
+  de: "Alles aus Standard, dazu Höhenlinien und deutlich mehr Symbole, früher eingeblendet."
+  en: "Everything in Standard, plus contour lines and many more icons, shown earlier."
 detail.topographic.name:
   de: Topographisch
   en: Topographic
 detail.topographic.description:
-  de: "„Standard“ mit Höhenlinien, ohne die Linien, die sie im offenen Land kreuzen würden: Wirtschafts- und Fußwege, Schutzgebiets-, Kreis- und Gemeindegrenzen. Mit dem Farbschema „ATKIS“ wie die amtliche topographische Karte."
-  en: "\"Standard\" with contour lines, without the lines that would cross them in open country: tracks and paths, protected-area, district and municipal borders. With the \"ATKIS\" colour scheme it looks like the official topographic map."
+  de: "Standard mit Höhenlinien, ohne Wege und kleinere Grenzen. Passt zu ATKIS."
+  en: "Standard with contour lines, without paths and minor borders. Goes with ATKIS."
 detail.vegetation.name:
   de: Vegetation
   en: Vegetation
 detail.vegetation.description:
-  de: "Die Vegetation im Vordergrund: jede Vegetationseinheit, Gewässer und Schutzgebiete; zur Orientierung nur die größeren Straßen, die Eisenbahn, Staats- und Landesgrenzen und Ortsnamen bis zu den Dörfern. Keine Gebäude, keine Symbole. Mit dem Farbschema „Flora“."
-  en: "Vegetation first: every vegetation unit, water and protected areas; for orientation only the larger roads, rail, national and state borders and place names down to villages. No buildings, no symbols. With the \"Flora\" colour scheme."
+  de: "Vegetation im Vordergrund, zur Orientierung nur Hauptstraßen und Orte. Passt zu Flora."
+  en: "Vegetation first, with only main roads and places for orientation. Goes with Flora."
 detail.overlay.name:
   de: Overlay
   en: Overlay
 detail.overlay.description:
-  de: "Transparent, zum Überlagern eines Luftbilds (DOP) oder einer anderen Karte: nur die Straßen mit Namen und Nummern, die Hausnummern und die Ortsnamen. Als PNG anfordern; JPEG kennt keine Transparenz."
-  en: "Transparent, to lay over an aerial image or another map: only the streets with their names and numbers, the house numbers and the place names. Request it as PNG; JPEG has no transparency."
+  de: "Transparent zum Überlagern von Luftbildern: nur Straßen, Hausnummern und Ortsnamen."
+  en: "Transparent, to lay over aerial images: only streets, house numbers and place names."
