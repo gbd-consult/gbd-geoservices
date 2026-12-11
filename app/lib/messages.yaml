@@ -132,9 +132,6 @@ devtools.color_theme:
 devtools.detail_level:
   de: Detailstufe
   en: Detail level
-devtools.detail_std:
-  de: Standard
-  en: standard
 devtools.schema_hint:
   de: nur lesbar — gesetzt durch <code>GEOSERVICES_SCHEMA</code>
   en: read-only — set by <code>GEOSERVICES_SCHEMA</code>

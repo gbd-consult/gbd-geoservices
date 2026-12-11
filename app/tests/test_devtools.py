@@ -192,7 +192,7 @@ def test_every_control_is_rendered_as_the_url_sets_it(monkeypatch):
     # Fuzzy is the name mode's alone, so the address mode disables the box.
     assert re.search(r'id="searchFuzzy" checked disabled>', text)
     assert '<option value="dark" selected>dark</option>' in text
-    assert '<option value="max" selected>max</option>' in text
+    assert re.search(r'<option value="max" selected title="[^"]+">Maximal</option>', text)
     assert _checked(text, 'mode') == ['wmts-rest']
     assert f'<option value="{grid}" selected>' in text
     assert '<option value="jpg" selected>' in text
@@ -225,7 +225,7 @@ def test_the_defaults_without_a_url_state(monkeypatch):
 
     text = TestClient(app_with(monkeypatch, True)).get('/devtools').text
     assert '<option value="default" selected>default</option>' in text
-    assert '<option value="std" selected>Standard</option>' in text
+    assert re.search(r'<option value="std" selected title="[^"]+">Standard</option>', text)
     assert _checked(text, 'mode') == ['xyz']
     assert re.search(r'<select id="grid" disabled>', text)
     assert _checked(text, 'smode') == ['name']

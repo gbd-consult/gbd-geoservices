@@ -34,7 +34,7 @@ const themeHint = document.getElementById('themeHint');
 const tierBox = document.getElementById('tierHint');
 const statusBox = document.getElementById('status');
 
-let themes = [];            // [{name, color, detail, generation}]
+let themes = [];            // [{name, color, colorName, colorDescription, detail, generation}]
 let themesError = null;     // why /metadata failed, e.g. a missing key; null once it answered
 let grids = {};             // identifier -> {crs, native, proj4, origin, resolutions, ...}
 const formats = JSON.parse(document.querySelector('meta[name="formats"]').content);
@@ -255,19 +255,22 @@ function setStatus(ok, text) {
 }
 
 function populateThemeControls(selected) {
-  const colors = [...new Set(themes.map((theme) => theme.color))].sort();
+  // One theme per colour, for its name and description.
+  const colors = [...new Map(themes.map((theme) => [theme.color, theme])).values()]
+    .sort((a, b) => a.colorName.localeCompare(b.colorName, lang));
   colorSelect.innerHTML = '';
-  for (const color of colors) {
+  for (const theme of colors) {
     const option = document.createElement('option');
-    option.value = color;
-    option.textContent = color;
+    option.value = theme.color;
+    option.textContent = theme.colorName;
+    option.title = theme.colorDescription;
     colorSelect.appendChild(option);
   }
   const wanted = themes.find((theme) => theme.name === selected);
   if (wanted) {
     colorSelect.value = wanted.color;
     detailSelect.value = wanted.detail;
-  } else if (colors.includes('default')) {
+  } else if (colors.some((theme) => theme.color === 'default')) {
     colorSelect.value = 'default';
   }
   syncDetailAvailability();
@@ -317,6 +320,8 @@ async function fetchThemes() {
   }
   return metadata.themes.map((theme) => ({
     name: theme.id, color: theme.palette, detail: theme.detail,
+    // The detail's name and description are in the page already, from the same catalogue.
+    colorName: theme.palette_names[lang], colorDescription: theme.palette_descriptions[lang],
     generation: generations[theme.id] ?? 0,
   }));
 }
