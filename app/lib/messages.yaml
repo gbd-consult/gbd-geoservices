@@ -176,13 +176,13 @@ devtools.smode_address:
   en: Address
 devtools.smode_phrase:
   de: Freitext
-  en: Free text
+  en: Text
 devtools.smode_here:
-  de: Was ist hier
-  en: What's here
+  de: Umgebung
+  en: Nearby
 devtools.smode_reverse:
-  de: Adresse an Koordinate
-  en: Address at a point
+  de: Koordinate
+  en: Point
 devtools.reverse_hint:
   de: Koordinate eingeben oder in die Karte klicken
   en: enter a coordinate or click the map

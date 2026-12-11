@@ -344,6 +344,10 @@ html, body {
 .tabbar .segmented { display: flex; width: 100%; }
 .tabbar .segmented label { flex: 1; text-align: center; }
 
+/* The search modes share the panel's width as the tabs do, each on one line. */
+#panel-search .segmented { display: flex; width: 100%; }
+#panel-search .segmented label { flex: 1 1 auto; text-align: center; padding: 5px 4px; white-space: nowrap; }
+
 /* ---- panels ---- */
 
 /* Scrolls rather than clips: nothing sits below the controls in this
