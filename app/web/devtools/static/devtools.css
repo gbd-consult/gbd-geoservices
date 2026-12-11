@@ -271,11 +271,7 @@ html, body {
 .brand-mark {
   width: 16px;
   height: 16px;
-  border-radius: 50%;
   flex: 0 0 auto;
-  background:
-    radial-gradient(circle at 35% 35%, var(--color-primary) 0 55%, transparent 56%),
-    radial-gradient(circle at 65% 65%, var(--color-accent) 0 55%, transparent 56%);
 }
 
 .brand-name {
