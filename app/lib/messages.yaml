@@ -115,8 +115,8 @@ legal.nutzungsbedingungen:
 # The devtools page (`web/devtools/templates/devtools.html`). An entry with
 # markup is rendered as it is: the catalogue is ours, not a viewer's input.
 devtools.title:
-  de: gbd-geoservices Devtools (dev only)
-  en: gbd-geoservices devtools (dev only)
+  de: GBD GeoServices Devtools (dev only)
+  en: GBD GeoServices devtools (dev only)
 devtools.dev_only:
   de: Dev only
   en: Dev only
