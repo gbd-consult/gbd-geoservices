@@ -280,7 +280,7 @@ def test_the_landing_page_renders(client):
     response = client.get('/')
     assert response.status_code == 200
     assert 'text/html' in response.headers['content-type']
-    assert 'gbd-geoservices' in response.text
+    assert 'GBD GeoServices' in response.text
 
 
 def test_the_landing_page_links_openmaptiles_and_openstreetmap(client):
