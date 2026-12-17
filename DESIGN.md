@@ -120,27 +120,17 @@ Evaluating a thousand rules per object in Python would be too slow, so `importer
 2. **Passes.** A relation pre-pass collects the ways of administrative boundaries with their lowest admin level. Then nodes, ways and areas run as separate pyosmium passes (`with_locations()`, `with_areas()`), in parallel up to `--pass-workers`, each in a spawned process of its own so that one pass's freed memory is not the next one's floor. The ways and areas passes hold a node cache over the whole file, in memory or on disk by the `location_store` option. Each classifies its objects, builds the geometry (osmium WKB → shapely → EPSG:3857 by the spherical Mercator formula, vectorised per batch), computes sizes, zooms, `z_order`, label anchors and building heights, and writes with `COPY`. A closed way is either a line (ways pass) or an area (areas pass), never both: both passes ask `passes.closed_way_is_line`, so one OSM way is one object in the map and in search.
 3. **Water.** Both osmdata sets clipped to the extract's bbox plus `water.bbox_margin_deg`, written as `cls_ocean` polygons.
 4. **Contours.** The lines of `elevation.contour` in the extract's bbox plus `contours.bbox_margin_deg`, cut at its edge, into `osm_contour`. Without the schema an area gets none and the import goes on.
-5. **Merge lines.** Union-find over the named ways of `search.merge_classes` (`model/parameters.yaml`: roads, waterways, railways and abandoned ones, tram lines, runways, ferries, platforms, running tracks) that share an end node *and* a normalised name; no distance fallback, so same-named streets of neighbouring villages stay apart, and a river of 40 ways is one hit. One search object per connected component, with the class and category of its most important way (importance, then the class's `z_order` rank), so a named sidepath or crossing does not make the street a path. A way of importance 0 is not merged.
+5. **Merge lines.** Union-find over the named ways of `search.merge_classes` (`model/parameters.yaml`: roads, waterways, railways and abandoned ones, tram lines, runways, ferries, platforms, running tracks) that meet at a node -- an end node of one on any node of the other, so a sidewalk, driveway or cul-de-sac of the street's name that joins it mid-way is part of it -- *and* share a normalised name; ways that only cross stay apart; a river of 40 ways is one hit. One search object per connected component, with the class and category of its most important way (importance, then the class's `z_order` rank), so a named sidepath or crossing does not make the street a path. A way of importance 0 is not merged. Then `merge near lines` (`postprocess.merge_near_lines`) folds merged lines of one name *and* one category within `search.merge_near_m` into one row, the lowest id's: a street broken by a square of another name, or carriageways that end apart. Only groups of a name and category with more than one row are clustered (`ST_ClusterDBSCAN`); beyond the distance, same-named streets of neighbouring villages stay apart.
 6. **Merge places.** A place node is folded into the administrative area of its name that contains it: one search row with the area's polygon and the node's category, importance and centre.
 7. **id_object.** Each address is linked to the named object it sits on.
-<<<<<<< HEAD
-8. **Places.** The address path ("Address path").
-9. **Dictionaries.** `osm_category_term` from the generated tree's names and terms; `osm_street` from the merged lines of `search.street_classes`, so a stream is never read as a street.
-10. **Bands.** The generalized tables ("Zoom bands"), then the water bands from the simplified osmdata set.
-11. **Order.** The full render tables are rewritten in Hilbert order of their bbox centres, so a tile reads contiguous pages.
-12. **Indexes**, over `import.index_workers` connections: partial GiST per layer where a layer's classes are a real subset of a table, trigram, phonetic and GIN indexes on the search tables.
-13. **Cluster** the band tables on their GiST index.
-14. **Drop working tables**, then **finish**: `SET LOGGED`, `VACUUM ANALYZE`, write `import_meta`, log what moved against the previous import, rename the schema without its leading `_`, and drop all but the two newest complete schemas of the area.
-=======
 8. **Merge objects.** A node inside an area of the same name and category is the same thing mapped twice (a station as a point and as its outline): one search row, the area's, with both OSM ids and the node's centre; the node's addresses follow it.
 9. **Places.** The address path ("Address path").
-10. **Dictionaries.** `osm_category_term` from the generated tree's names and terms; `osm_street` from the merged streets.
+10. **Dictionaries.** `osm_category_term` from the generated tree's names and terms; `osm_street` from the merged lines of `search.street_classes`, so a stream is never read as a street.
 11. **Bands.** The generalized tables ("Zoom bands"), then the water bands from the simplified osmdata set.
 12. **Order.** The full render tables are rewritten in Hilbert order of their bbox centres, so a tile reads contiguous pages.
 13. **Indexes**, over `import.index_workers` connections: partial GiST per layer where a layer's classes are a real subset of a table, trigram, phonetic and GIN indexes on the search tables.
 14. **Cluster** the band tables on their GiST index.
 15. **Drop working tables**, then **finish**: `SET LOGGED`, `VACUUM ANALYZE`, write `import_meta`, log what moved against the previous import, rename the schema without its leading `_`, and drop all but the two newest complete schemas of the area.
->>>>>>> worktree-stations
 
 A way that is both a border and something else (a river along a municipal boundary) is written twice: once as the border, once as itself. Border ways tagged `maritime=yes` are not drawn, so sea borders do not cross the water.
 

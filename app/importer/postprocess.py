@@ -174,12 +174,19 @@ class UnionFind:
             self.parent[ra] = rb
 
 
-def components(rows) -> dict[int, int]:
-    """{way id: component id} for ways sharing an end node *and* a name.
+def components(rows, inner_rows=()) -> dict[int, int]:
+    """{way id: component id} for ways joined at a node *and* sharing a name.
+
+    `rows` are (way id, name, first node, last node), `inner_rows` (way id,
+    name, inner nodes). Two ways join where they share an end node, or where
+    one's end node is an inner node of the other: a sidewalk, a driveway or
+    a cul-de-sac carrying the street's name meets it in the middle of a way.
+    Only the end nodes are held in memory; the inner nodes stream past them.
+    Two ways that only cross, inner node on inner node, stay apart.
 
     A graph walk, which is why it is Python and not SQL: a recursive CTE
     over 150 000 edges is minutes of work that path-halving does in under a
-    second, and the input is four small columns.
+    second, and the input is a few small columns.
 
     The name is part of the key, not a filter applied afterwards: two
     different streets meeting at a junction share a node. A merge by
@@ -197,21 +204,33 @@ def components(rows) -> dict[int, int]:
                 seen[key] = osm_id
             else:
                 union.union(osm_id, other)
+    for osm_id, search_name, nodes in inner_rows:
+        for node in nodes:
+            other = seen.get((node, search_name))
+            if other is not None:
+                union.union(osm_id, other)
     return {osm_id: union.find(osm_id) for osm_id in union.parent}
 
 
 def merge_lines(conn, schema: str, classifier) -> int:
     """One osm_search_object row per connected, same-named run of a merge class.
 
-    Streets, rivers, railways: `search.merge_classes`. Ways join only within
-    one pattern of it (`Params.merge_group`), so a river and the canal of its
-    name are one object, a road and the stream of its name two.
+    Streets, rivers, railways: `search.merge_classes`; where ways join is
+    `components`'s. Ways join only within one pattern of it
+    (`Params.merge_group`), so a river and the canal of its name are one
+    object, a road and the stream of its name two.
     """
-    with conn.cursor(name='line_ends') as cursor:
-        cursor.execute(sql.SQL('select osm_id, search_name, merge_group, n1, n2 from {}').format(
+    # Two named cursors, so the ends are all in `seen` before an inner node
+    # is looked up, and neither list is held whole in Python.
+    with conn.cursor(name='line_ends') as ends, conn.cursor(name='line_inner') as inner:
+        ends.execute(sql.SQL('select osm_id, search_name, merge_group, n1, n2 from {}').format(
             _table(schema, '_line_ends')))
-        assignment = components((osm_id, (name, group), n1, n2)
-                                for osm_id, name, group, n1, n2 in cursor)
+        inner.execute(sql.SQL(
+            'select osm_id, search_name, merge_group, inner_nodes from {} '
+            "where inner_nodes <> '{{}}'").format(_table(schema, '_line_ends')))
+        assignment = components(
+            ((osm_id, (name, group), n1, n2) for osm_id, name, group, n1, n2 in ends),
+            ((osm_id, (name, group), nodes) for osm_id, name, group, nodes in inner))
     if not assignment:
         return 0
 
@@ -277,6 +296,69 @@ def merge_lines(conn, schema: str, classifier) -> int:
                 lines=_table(schema, 'osm_line'),
                 expanded=_table(schema, '_category_expanded'),
                 target=_table(schema, 'osm_search_object')))
+    conn.commit()
+    return cursor.rowcount
+
+
+def merge_near_lines(conn, schema: str, distance_m: float) -> int:
+    """Fold merged lines of one name and category within `distance_m` into one row.
+
+    A node merge cannot close every gap in a street: Kölner Straße in
+    Düsseldorf runs across Worringer Platz, 103 m under the square's name,
+    and its carriageways end 10 m apart at a junction without sharing a
+    node. Three results for one street.
+
+    Name *and* category are the key, not proximity alone: a proximity merge
+    without a name test made Bahnhofstraße in one village one result with
+    Bahnhofstraße in the next (`test_streets.py`). Only pairs of the same
+    name and category are clustered, and groups of one are skipped before
+    any geometry is touched. The row with the lowest id keeps the result;
+    returns the rows folded away. Before `resolve_id_object`, so addresses
+    and `osm_street` see the folded row.
+    """
+    cursor = conn.execute(sql.SQL("""
+        with candidate as (
+            select id, search_name, category, osm_ids, geom_line, scale
+            from (select id, search_name, category, osm_ids, geom_line,
+                         count(*) over (partition by search_name, category) n,
+                         cos(radians(avg(st_y(geom_center)) over (partition by search_name, category)))
+                             scale
+                  from {objects} where geom_line is not null) s
+            where n > 1
+        ), clustered as (
+            -- Mercator times cos(latitude) is metres. One factor per group, the
+            -- mean latitude's: a factor per row would shift the rows against
+            -- each other. shortcut: a group spread over Germany's 47-55 N misses
+            -- by up to ~12 %%, well within what the threshold is for.
+            select id, search_name, category, osm_ids, geom_line,
+                   st_clusterdbscan(st_scale(st_transform(geom_line, 3857), scale, scale),
+                                    eps := %(distance)s, minpoints := 1)
+                   over (partition by search_name, category) as cid
+            from candidate
+        ), folded as (
+            select search_name, category, cid, min(id) as keep, array_agg(id) as ids,
+                   -- collected MultiLineStrings are a GeometryCollection: back to lines
+                   st_multi(st_linemerge(st_collectionextract(st_collect(geom_line), 2))) as geom
+            from clustered
+            group by search_name, category, cid
+            having count(*) > 1
+        ), folded_osm_ids as (
+            select search_name, category, cid, array_agg(distinct x) as osm_ids
+            from clustered, unnest(osm_ids) x
+            group by search_name, category, cid
+        ), kept as (
+            update {objects} o
+            set osm_ids = m.osm_ids,
+                geom_line = f.geom,
+                geom_center = st_lineinterpolatepoint(st_geometryn(f.geom, 1), 0.5)
+            from folded f join folded_osm_ids m using (search_name, category, cid)
+            where o.id = f.keep
+            returning f.keep
+        )
+        delete from {objects} o
+        using folded f
+        where o.id = any(f.ids) and o.id <> f.keep
+    """).format(objects=_table(schema, 'osm_search_object')), {'distance': distance_m})
     conn.commit()
     return cursor.rowcount
 

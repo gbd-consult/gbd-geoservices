@@ -384,6 +384,7 @@ LINE_ENDS = Table('_line_ends', (
     ('merge_group', 'smallint not null'),  # Params.merge_group: only ways of one group merge
     ('n1', 'bigint not null'),
     ('n2', 'bigint not null'),
+    ('inner_nodes', 'bigint[] not null'),  # where another way's end may meet this one (a T-joint)
 ))
 
 #: One row, written last: its presence is what says the import completed.

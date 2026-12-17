@@ -181,7 +181,7 @@ class RenderSink:
         }
 
     def add(self, osm_id: int, result, tags: dict, wkb: str, kind: str,
-            ends: tuple[int, int] | None = None, *, search: bool = True) -> None:
+            ends: tuple[int, int, list[int]] | None = None, *, search: bool = True) -> None:
         """`ends` marks a named line of a merge class: its search row is the
         merged line, built in post-processing, so it goes to the merge input instead.
 
@@ -421,15 +421,17 @@ def run_ways(extract: Path, schema: str, model_dir: Path, styles_dir: Path,
             progress.keep()
             for result, search in writes:
                 # A named line's search row is the merged line, so it
-                # goes to the merge input instead. The end nodes are the
-                # whole of what the merge needs: it joins ways that share
-                # one and a normalized name. Importance 0 (a crossing that
-                # carries the street's name) is never found, so it stays out:
-                # in the merge it would join the street's pieces anyway.
+                # goes to the merge input instead. The merge joins ways of
+                # one normalized name where one's end node is a node of the
+                # other, so it needs the ends and the inner nodes.
+                # Importance 0 (a crossing that carries the street's name)
+                # is never found, so it stays out: in the merge it would join
+                # the street's pieces anyway.
                 ends = None
                 if (search and tags.get('name') and result.cls and result.importance != 0
                         and params.is_merge_class(result.cls)):
-                    ends = (way.nodes[0].ref, way.nodes[-1].ref)
+                    refs = [node.ref for node in way.nodes]
+                    ends = (refs[0], refs[-1], refs[1:-1])
                 sink.add(way.id, result, tags, geometry, 'line', ends, search=search)
         counts = sink.close()
         progress.done()

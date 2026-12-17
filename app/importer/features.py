@@ -218,7 +218,7 @@ def address_row(osm_id: int, tags: Mapping[str, str], centre, category: str | No
 
 
 def line_ends_row(osm_id: int, result: Result, params: Params, tags: Mapping[str, str],
-                    first_node: int, last_node: int) -> tuple:
+                    first_node: int, last_node: int, inner_nodes: list[int]) -> tuple:
     """A row for the line merge input.
 
     The normalized and phonetic forms are computed here, while the object is
@@ -230,7 +230,8 @@ def line_ends_row(osm_id: int, result: Result, params: Params, tags: Mapping[str
     search_name = text.expand_street(name)
     return (osm_id, name, search_name, text.phonetic(search_name),
             text.phonetic_tokens(search_name), result.cls, result.category,
-            params.rank(result.cls), params.merge_group(result.cls), first_node, last_node)
+            params.rank(result.cls), params.merge_group(result.cls), first_node, last_node,
+            inner_nodes)
 
 
 def explode(osm_id: int, result: Result, params: Params, tags: Mapping[str, str],

@@ -6,8 +6,10 @@ village one search result with Bahnhofstraße in the next. The last test here
 is the regression test for it: same name, not touching, must stay two
 objects.
 
-Only ways that share an end node *and* a normalized name are joined, with no
-distance fallback anywhere.
+Only ways that meet at a node -- an end node of one on any node of the other
+-- *and* share a normalized name are joined. Then merged lines of one name
+*and* one category within `search.merge_near_m` are folded into one object
+(a street broken by a square of another name); beyond it they stay apart.
 """
 
 from __future__ import annotations
@@ -19,9 +21,9 @@ pytest.importorskip('psycopg', reason='psycopg is installed in the container')
 from importer.postprocess import UnionFind, components  # noqa: E402
 
 
-def groups(rows):
+def groups(rows, inner=()):
     """Component assignment as a set of frozensets, ignoring the ids."""
-    assignment = components(rows)
+    assignment = components(rows, inner)
     out: dict[int, set] = {}
     for osm_id, component in assignment.items():
         out.setdefault(component, set()).add(osm_id)
@@ -77,6 +79,27 @@ def test_a_way_whose_ends_coincide():
     assert groups([(7, 'x', 1, 1)]) == {frozenset({7})}
 
 
+def test_a_side_way_meeting_the_street_mid_way_joins_it():
+    """Kölner Straße in Lüdenscheid: 72 sidewalks and 37 driveways of its
+    name meet it at an inner node, and each was a search hit of its own."""
+    rows = [(1, 'koelner strasse', 10, 20), (2, 'koelner strasse', 15, 99)]
+    inner = [(1, 'koelner strasse', [14, 15, 16])]
+    assert groups(rows, inner) == {frozenset({1, 2})}
+
+
+def test_a_t_joint_of_another_name_stays_apart():
+    rows = [(1, 'koelner strasse', 10, 20), (2, 'am hang', 15, 99)]
+    inner = [(1, 'koelner strasse', [15])]
+    assert groups(rows, inner) == {frozenset({1}), frozenset({2})}
+
+
+def test_ways_that_only_cross_stay_apart():
+    # Inner node on inner node: a bridge or a level crossing of one name, not a joint.
+    rows = [(1, 'x', 10, 20), (2, 'x', 30, 40)]
+    inner = [(1, 'x', [15]), (2, 'x', [15])]
+    assert groups(rows, inner) == {frozenset({1}), frozenset({2})}
+
+
 def test_no_rows():
     assert components([]) == {}
 
@@ -115,17 +138,19 @@ def merge_schema(db, temp_schema):
     return temp_schema
 
 
-def add_way(db, schema, params, osm_id, cls, category, n1, n2, name='Kölner Straße'):
+def add_way(db, schema, params, osm_id, cls, category, n1, n2, name='Kölner Straße', inner=(),
+            x=None):
+    """A 10 m way from `x` (EPSG:3857 at the equator, so metres), by default osm_id * 10."""
     from lib import text
     search_name = text.expand_street(name)
-    x = osm_id * 10
+    x = osm_id * 10 if x is None else x
     db.execute(f'insert into {schema}.osm_line (osm_id, class, name, z_order, minzoom, geom) '
                f"values (%s, %s, %s, 0, 0, st_geomfromtext('LINESTRING({x} 0, {x + 10} 0)', 3857))",
                (osm_id, cls, name))
-    db.execute(f'insert into {schema}._line_ends values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)',
+    db.execute(f'insert into {schema}._line_ends values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)',
                (osm_id, name, search_name, text.phonetic(search_name),
                 text.phonetic_tokens(search_name), cls, category, params.rank(cls),
-                params.merge_group(cls), n1, n2))
+                params.merge_group(cls), n1, n2, list(inner)))
 
 
 def merge(schema, classifier) -> int:
@@ -181,6 +206,16 @@ def test_a_river_of_several_ways_is_one_object(db, merge_schema, classifier, par
     assert merged(db, merge_schema) == [('cat_geography_water_river_river', 'cls_waterway_river', 3)]
 
 
+def test_a_sidewalk_at_an_inner_node_merges_through_merge_lines(
+        db, merge_schema, classifier, params):
+    """The inner nodes reach components() from _line_ends: the street keeps its class."""
+    add_way(db, merge_schema, params, 1, 'cls_road_secondary', 'cat_built_roads_secondary',
+            10, 20, inner=[14, 15, 16])
+    add_way(db, merge_schema, params, 2, 'cls_road_path', 'cat_built_roads_footway', 15, 30)
+    assert merge(merge_schema, classifier) == 1
+    assert merged(db, merge_schema) == [('cat_built_roads_secondary', 'cls_road_secondary', 2)]
+
+
 def test_a_road_and_a_stream_of_one_name_stay_apart(db, merge_schema, classifier, params):
     """They share an end node at a ford. Merged, the stream would be part of a
     street, and osm_street would offer it to the address search."""
@@ -188,6 +223,47 @@ def test_a_road_and_a_stream_of_one_name_stay_apart(db, merge_schema, classifier
     add_way(db, merge_schema, params, 2, 'cls_waterway_stream', 'cat_geography_water_stream_stream',
             20, 30, name='Mühlbach')
     assert merge(merge_schema, classifier) == 2
+
+
+# --- merged lines folded by distance --------------------------------------
+
+def merge_near(schema, params) -> int:
+    from importer import postprocess
+    from lib import db as db_module
+    with db_module.connection() as conn:
+        return postprocess.merge_near_lines(conn, schema, params.merge_near_m)
+
+
+def test_a_street_broken_by_a_square_is_one_object(db, merge_schema, classifier, params):
+    """Kölner Straße in Düsseldorf runs 103 m across Worringer Platz under
+    the square's name: no shared node, and it was two results."""
+    secondary = ('cls_road_secondary', 'cat_built_roads_secondary')
+    add_way(db, merge_schema, params, 1, *secondary, 10, 20, x=0)
+    add_way(db, merge_schema, params, 2, *secondary, 30, 40, x=110)
+    assert merge(merge_schema, classifier) == 2
+    assert merge_near(merge_schema, params) == 1
+    assert merged(db, merge_schema) == [('cat_built_roads_secondary', 'cls_road_secondary', 2)]
+
+
+def test_same_name_and_category_beyond_the_distance_stay_apart(
+        db, merge_schema, classifier, params):
+    """Bahnhofstraße in two neighbouring villages: the distance is what keeps them apart."""
+    secondary = ('cls_road_secondary', 'cat_built_roads_secondary')
+    add_way(db, merge_schema, params, 1, *secondary, 10, 20, x=0)
+    add_way(db, merge_schema, params, 2, *secondary, 30, 40, x=10 + params.merge_near_m + 50)
+    merge(merge_schema, classifier)
+    assert merge_near(merge_schema, params) == 0
+    assert len(merged(db, merge_schema)) == 2
+
+
+def test_a_sidewalk_of_the_name_nearby_stays_apart(db, merge_schema, classifier, params):
+    """Only one category folds: a path beside the street is not the street."""
+    add_way(db, merge_schema, params, 1, 'cls_road_secondary', 'cat_built_roads_secondary',
+            10, 20, x=0)
+    add_way(db, merge_schema, params, 2, 'cls_road_path', 'cat_built_roads_path', 30, 40, x=20)
+    merge(merge_schema, classifier)
+    assert merge_near(merge_schema, params) == 0
+    assert len(merged(db, merge_schema)) == 2
 
 
 # --- a node folded into the area of its name and category ----------------

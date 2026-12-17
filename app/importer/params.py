@@ -102,6 +102,7 @@ class Params:
         self.merge_classes = tuple(values['search']['merge_classes'])
         self.street_classes = tuple(values['search']['street_classes'])
         self.polygon_simplify_m = float(values['search']['polygon_simplify_m'])
+        self.merge_near_m = float(values['search']['merge_near_m'])
         shield = values['shield']
         self.shield = Shield(int(shield['max_chars']), float(shield['char_px']),
                              float(shield['padding_px']), float(shield['height_px']))

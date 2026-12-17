@@ -48,9 +48,9 @@ class ClassDriftError(RuntimeError):
 
 
 #: The steps of `import_area`, in order; the two water steps only with water.
-STEPS = ('schema', 'passes', 'water', 'contours', 'merge lines', 'merge places', 'id_object',
-         'merge objects', 'places', 'dictionaries', 'bands', 'water bands', 'icons', 'order', 'indexes', 'cluster',
-         'drop working tables', 'finish')
+STEPS = ('schema', 'passes', 'water', 'contours', 'merge lines', 'merge near lines', 'merge places',
+         'id_object', 'merge objects', 'places', 'dictionaries', 'bands', 'water bands', 'icons',
+         'order', 'indexes', 'cluster', 'drop working tables', 'finish')
 WATER_STEPS = ('water', 'water bands')
 
 
@@ -258,6 +258,9 @@ def import_area(extract: Path, area: str, *, params=None, water: bool = True,
                 counts['contours'] = load_contours(conn, schema, extract, params)
             with step('merge lines'):
                 counts['merged_lines'] = postprocess.merge_lines(conn, schema, classifier)
+            with step('merge near lines'):
+                counts['merged_near_lines'] = postprocess.merge_near_lines(
+                    conn, schema, params.merge_near_m)
             with step('merge places'):
                 counts['merged_places'] = places.merge_nodes(conn, schema)
             with step('id_object'):
