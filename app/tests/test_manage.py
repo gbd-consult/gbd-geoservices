@@ -36,7 +36,7 @@ def test_every_area_resolves_to_a_pbf():
 
 
 def test_the_default_areas():
-    assert set(extract.areas()) == {'li', 'de_sh', 'de_nrw', 'de_nb', 'de'}
+    assert set(extract.areas()) == {'li', 'de_sh', 'de_nrw', 'de_nb', 'de_du', 'de'}
     assert extract.areas()['li'].endswith('liechtenstein-latest.osm.pbf')
     assert extract.areas()['de_sh'].endswith('schleswig-holstein-latest.osm.pbf')
 

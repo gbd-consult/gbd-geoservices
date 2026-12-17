@@ -55,6 +55,7 @@ areas:                      # what `manage.py import <area>` imports: area name 
   de_sh: europe/germany/schleswig-holstein-latest.osm.pbf
   de_nrw: europe/germany/nordrhein-westfalen-latest.osm.pbf
   de_nb: europe/germany/bayern/niederbayern-latest.osm.pbf   # Bayerischer Wald to 1456 m: the contour test area
+  de_du: europe/germany/nordrhein-westfalen/duesseldorf-regbez-latest.osm.pbf
   de: europe/germany-latest.osm.pbf
 water_polygons_base: https://osmdata.openstreetmap.de/download/
 elevation_sources: [downloads/rasters_COP30*/*.tif]   # `manage.py init-elevation`: GeoTIFF globs under data_dir
