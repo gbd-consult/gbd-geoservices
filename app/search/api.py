@@ -1,6 +1,6 @@
 """What `web` calls, and what `manage.py` and the profilers call directly.
 
-Four entry points -- `find`, `count`, `reverse`, `categories` -- and no HTTP
+Five entry points -- `find`, `count`, `reverse`, `suggest`, `categories` -- and no HTTP
 anywhere near them. A route translates a request body into `request.parse`
 and a return value into JSON; everything between is here, so the same code
 answers a query whether it arrived over HTTP, from a test, or from
@@ -25,6 +25,7 @@ from search import name as name_mode
 from search import phrase as phrase_mode
 from search import point as point_mode
 from search import rank, shape
+from search import suggest as suggest_mode
 from search.request import Request, RequestError, check_range
 
 log = logging.getLogger(__name__)
@@ -318,6 +319,46 @@ def reverse(req: Request) -> dict:
             features.append(shape.address_feature(address, req.lang, places, objects))
     timing.report(log, steps, _what('reverse', req))
     return shape.page(features, req=req, total=len(features))
+
+
+def suggest(req: Request) -> dict:
+    """The suggestions for `req.text`: `categories`, the category terms that
+    start with it, and `results`, the objects whose name does
+    (`search/suggest.py`). Features without geometry: a list shows names and
+    flies to `center`. Nothing below `suggest.MIN_CHARS`.
+    """
+    q_name = text.expand_street(req.text)
+    if len(q_name) < suggest_mode.MIN_CHARS:
+        return {'categories': [], 'results': shape.collection([])}
+    key = req.cache_key('suggest')
+    cached = _cache.get(key)
+    if cached is not None:
+        return cached
+
+    steps = timing.Steps()
+    params = {'q_name': q_name, 'q_prefix': q_name + '%',
+              'q_term': text.normalize(req.text) + '%', 'lang': req.lang,
+              'limit': req.limit, **rank.area_params(req.bbox, None)}
+    with _connect() as conn:
+        with steps.step('terms'):
+            terms = conn.execute(_statement(suggest_mode.TERMS_SQL), params).fetchall()
+        with steps.step('objects'):
+            rows = conn.execute(_statement(suggest_mode.objects_sql(req.bbox is not None)),
+                                params).fetchall()
+        steps.rows(len(rows))
+        with steps.step('places'):
+            places = _places(conn, rows, req.lang)
+    timing.report(log, steps, _what('suggest', req))
+
+    names = shape.names(req.lang)
+    terms = sorted(terms, key=lambda row: (len(row['term']), row['term']))[:req.limit]
+    body = {
+        'categories': [{'id': row['category'],
+                        'name': names.get(row['category'], row['category'])} for row in terms],
+        'results': shape.collection([shape.feature(row, req.lang, places) for row in rows]),
+    }
+    _cache.set(key, body, _ttl(), _size())
+    return body
 
 
 def _to_wgs84(conn, x: float, y: float, crs: str) -> tuple[float, float]:

@@ -282,7 +282,10 @@ OSM_SEARCH_OBJECT = Table('osm_search_object', (
     # probe already selected.
     'using gin (search_name gin_trgm_ops)',
     'using gin (phon_name gin_trgm_ops)',
-    'using btree (search_name)',
+    # text_pattern_ops: the database collation is not C, so a plain btree
+    # answers the name mode's `=` but not the suggestions' `LIKE 'x%'`;
+    # this one answers both.
+    'using btree (search_name text_pattern_ops)',
     'using btree (phon_name)',
     # The phonetic probe, `phon_words && query codes`: a word of the name
     # that sounds like a word of the query.

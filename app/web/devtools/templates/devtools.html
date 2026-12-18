@@ -194,9 +194,10 @@
         <span class="hint">{{ t('devtools.click_map') }}</span>
       </div>
 
-      <div class="field not-here not-address">
+      <div class="field suggest-field not-here not-address">
         <label class="field-label" for="searchQuery">{{ t('devtools.query') }}</label>
         <input type="text" id="searchQuery" value="{{ ui.text.q }}" placeholder="{{ t('devtools.query_placeholder') }}" autocomplete="off">
+        <div class="suggest-list hidden" id="searchSuggest" role="listbox"></div>
         <span class="hint" id="searchQueryHint">{% if ui.smode == 'name' %}{{ t('devtools.js.hint_name') }}{% elif ui.smode == 'phrase' %}{{ t('devtools.js.hint_phrase') }}{% endif %}</span>
       </div>
 

@@ -204,7 +204,7 @@ Every map built from these tiles must show "© OpenStreetMap contributors".
 
 ## Search API
 
-Search needs a key with the `search` scope. Both endpoints take the same JSON body.
+Search needs a key with the `search` scope. `/search` and `/search/count` take the same JSON body.
 
 | URL | |
 |---|---|
@@ -212,6 +212,7 @@ Search needs a key with the `search` scope. Both endpoints take the same JSON bo
 | `POST /search/count` | `{"total": n}`: the number of results for the same body |
 | `POST /search/fuzzy`, `POST /search/fuzzy/count` | the fuzzy name search alone, for a name-mode body with `text`; its total |
 | `POST /search/reverse` | the address nearest a coordinate; its own body, below |
+| `POST /search/suggest` | suggestions while typing; its own body, below |
 
 The `mode` field chooses how the request is read:
 
@@ -258,6 +259,12 @@ Examples:
 
 ```json
 {"x": 573715.53, "y": 6020486.09, "crs": "EPSG:25832"}
+```
+
+`/search/suggest` takes `text`, the text typed so far, and optionally `bbox` (what lies in the view comes first; the rest stays), `limit` (1-20, default 8) and `lang`. It answers with `categories`, the categories one of whose terms starts with the text (`id`, `name`, `icon`), and `results`, the objects whose name starts with it, with `/search`'s properties and no geometry: `center` is the point to fly to. Below 3 letters it answers with none. It counts as a search request.
+
+```json
+{"text": "Holtenauer Str", "bbox": [10.0, 54.3, 10.2, 54.4]}
 ```
 
 Response fields:

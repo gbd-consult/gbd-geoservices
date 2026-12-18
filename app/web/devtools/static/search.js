@@ -12,6 +12,7 @@ import * as api from './api.js';
 import * as catpicker from './catpicker.js';
 import { lang, t } from './i18n.js';
 import * as mapview from './mapview.js';
+import * as suggest from './suggest.js';
 import * as tiles from './tiles.js';
 import { registerCollector, writeStateToUrl } from './urlstate.js';
 
@@ -20,6 +21,7 @@ const PAGE_SIZE = 20;
 const modeRadios = document.querySelectorAll('input[name="smode"]');
 const queryInput = document.getElementById('searchQuery');
 const queryHint = document.getElementById('searchQueryHint');
+const suggestList = document.getElementById('searchSuggest');
 const categoryPicker = catpicker.create({
   button: document.getElementById('searchCategory'),
   label: document.getElementById('searchCategoryLabel'),
@@ -197,6 +199,22 @@ export async function search({ zoom = false } = {}) {
       syncClearButton();
       writeStateToUrl();
     }
+  }
+}
+
+// A suggested object: its name searched for, and the object itself selected
+// in the answer -- a name alone is every Hauptstraße. Not on the page (a
+// category or "only in view" left it out), the map flies to its centre.
+async function pickSuggestion(feature) {
+  queryInput.value = feature.properties.name;
+  state.page = 0;
+  await search();
+  const index = state.features.findIndex((f) => f.id === feature.id);
+  if (index >= 0) {
+    selectResult(index, true);
+  } else {
+    const [lng, lat] = feature.properties.center;
+    mapview.getMap().flyTo([lat, lng], 16, { duration: 0.5 });
   }
 }
 
@@ -683,6 +701,18 @@ export function init(urlState) {
     rx: currentMode() === 'reverse' ? reverseInputs.x.value.trim() : '',
     ry: currentMode() === 'reverse' ? reverseInputs.y.value.trim() : '',
   }));
+
+  // Before the Enter handler below: a picked suggestion replaces that search.
+  suggest.attach(queryInput, suggestList, {
+    enabled: () => currentMode() === 'name' || currentMode() === 'phrase',
+    onCategory: (category) => {
+      queryInput.value = '';
+      categoryPicker.select(category.id);
+      state.page = 0;
+      search({ zoom: true });
+    },
+    onObject: pickSuggestion,
+  });
 
   // Every control is rendered as the URL sets it; what is typed or ticked
   // goes back into the URL, so a reload or a language switch keeps it.

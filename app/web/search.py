@@ -3,6 +3,7 @@
     POST /search              the four modes, one body
     POST /search/count        the same body, {"total": n}
     POST /search/reverse      the address nearest a coordinate, in any served CRS
+    POST /search/suggest      names and category terms that start with a text, while typing
     POST /search/fuzzy        the fuzzy name search alone, a name-mode body
     POST /search/fuzzy/count  its total
 
@@ -28,7 +29,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
 from search import api as search_api
-from search.request import RequestError, parse, parse_reverse
+from search.request import RequestError, parse, parse_reverse, parse_suggest
 from web import auth, stats
 from web import icons as icon_routes
 
@@ -141,6 +142,32 @@ def reverse(body: Annotated[dict, Body(openapi_examples=REVERSE_EXAMPLES)],
         return with_icons(search_api.reverse(req), str(request.base_url))
     except RequestError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+@router.post('/suggest')
+def suggest(body: Annotated[dict, Body(openapi_examples={
+                'text': {'summary': 'the text typed so far, the view ranked first',
+                         'value': {'text': 'Holtenauer', 'bbox': [10.0, 54.3, 10.2, 54.4]}}})],
+            request: Request) -> dict:
+    """Suggestions while typing.
+
+    The body is `text`, optionally `bbox` (what lies in it comes first;
+    the rest is not dropped), `limit` (default 8, at most 20) and `lang`.
+    The response is `categories`, the categories one of whose terms starts
+    with the text (`id`, `name`, `icon`), for a category search; and
+    `results`, a FeatureCollection of the objects whose name starts with it,
+    in `/search`'s properties, without geometry -- `center` is the point to
+    fly to. A text shorter than 3 letters after normalising gets none.
+    """
+    request.state.search_terms = stats.terms_of(body)
+    try:
+        req = parse_suggest(body)
+    except RequestError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    base = str(request.base_url)
+    result = with_icons(search_api.suggest(req), base)
+    return {**result, 'categories': [{**c, 'icon': icon_routes.url(base, c['id'])}
+                                     for c in result['categories']]}
 
 
 @router.post('/count')
