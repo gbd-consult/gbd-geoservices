@@ -304,6 +304,9 @@ devtools.checking:
 # The devtools' scripts: the page hands every `devtools.js.*` entry to them
 # (`static/i18n.js`), placeholders unfilled. `decimal` and `thousands` are the
 # separators Leaflet.draw writes its lengths and areas with.
+devtools.js.suggest_category:
+  de: Kategorie
+  en: Category
 devtools.js.imported:
   de: importiert {when}
   en: imported {when}

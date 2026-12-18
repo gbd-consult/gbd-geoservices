@@ -72,6 +72,11 @@ REVERSE_CRS = ('EPSG:4326', 'EPSG:3857', 'EPSG:25832', 'EPSG:25833')
 #: The reverse search's fields; anything else is refused, as in the modes.
 REVERSE_FIELDS = ('x', 'y', 'crs', 'lang')
 
+#: The suggestions' fields, and how many a list shows.
+SUGGEST_FIELDS = ('text', 'bbox', 'limit', 'lang')
+DEFAULT_SUGGEST_LIMIT = 8
+MAX_SUGGEST_LIMIT = 20
+
 
 class RequestError(ValueError):
     """A request that cannot be answered as asked.
@@ -292,6 +297,25 @@ def parse_reverse(body: dict) -> Request:
         check_range(*coords)
     return Request(mode='reverse', near=(coords[0], coords[1]), crs=crs, limit=1,
                    lang=_string(body, 'lang') or 'de')
+
+
+def parse_suggest(body: dict) -> Request:
+    """The suggestions, `/search/suggest`: what starts with `text`.
+
+    Its own body: a text typed so far, and a `bbox` that ranks what lies in
+    the view first without dropping the rest -- a street of the next town is
+    still a suggestion.
+    """
+    unknown = sorted(name for name in body if name not in SUGGEST_FIELDS)
+    if unknown:
+        raise RequestError(f'{", ".join(unknown)}: not in the suggestions')
+    return Request(
+        mode='suggest',
+        text=_short('text', (_string(body, 'text', required=True)).strip()),
+        bbox=_bbox(body.get('bbox')),
+        limit=_bounded(body.get('limit'), 'limit', 1, MAX_SUGGEST_LIMIT, DEFAULT_SUGGEST_LIMIT),
+        lang=_string(body, 'lang') or 'de',
+    )
 
 
 # --- field validation ----------------------------------------------------

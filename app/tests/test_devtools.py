@@ -70,7 +70,7 @@ def test_mounted_when_on(monkeypatch):
     assert response.status_code == 200
     assert 'devtools' in response.text
     for asset in ('main.js', 'tiles.js', 'search.js', 'catpicker.js', 'mapview.js', 'api.js',
-                  'urlstate.js', 'wkt.js', 'i18n.js', 'devtools.css'):
+                  'urlstate.js', 'wkt.js', 'i18n.js', 'suggest.js', 'devtools.css'):
         assert client.get(f'/devtools/static/{asset}').status_code == 200, asset
 
 

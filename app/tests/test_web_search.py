@@ -370,3 +370,24 @@ def test_a_cancelled_statement_is_a_503(monkeypatch):
     response = TestClient(app).post('/search/count', json={'mode': 'name', 'text': 'kiel'})
     assert response.status_code == 503
     assert 'too long' in response.json()['detail']
+
+
+# --- suggestions ---------------------------------------------------------------
+
+def test_suggestions_are_features_without_geometry_and_categories_with_icons(served):
+    response = post(served, {'text': 'vadu'}, '/search/suggest')
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {'categories', 'results'}
+    found = features(body)
+    assert found and all(tuple(f['properties']) == FEATURE_PROPERTIES for f in found)
+    assert all(f['geometry'] is None and f['properties']['center'] for f in found)
+    assert all(f['properties']['icon'] for f in found)
+    restaurant = post(served, {'text': 'resta'}, '/search/suggest').json()['categories']
+    assert restaurant and all(set(c) == {'id', 'name', 'icon'} for c in restaurant)
+
+
+@pytest.mark.parametrize('body', [{}, {'text': 'vaduz', 'mode': 'name'},
+                                  {'text': 'vaduz', 'limit': 21}])
+def test_a_bad_suggest_body_is_422(served, body):
+    assert post(served, body, '/search/suggest').status_code == 422

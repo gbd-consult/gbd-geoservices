@@ -124,6 +124,7 @@ export function create({ button, label, popup }) {
       for (const entry of tree) popup.appendChild(nodeFor(entry, 0, []));
       select(selectedId || '');
     },
+    select,
     get value() {
       return selected;
     },

@@ -84,6 +84,8 @@ Each section is sorted by importance, most important first. Items are numbered a
 70. **Paging is `OFFSET`-based**; deep pages over a large result are linear.
 71. **No synonyms** beyond the categories' terms and `model/abbreviations.yaml`. **Spell correction only without a name**: the phrase mode's corrected pass reads a misspelt category, place or street only in a reading with no name left over; "Kunstmusem Lichtenstein" (a name in a misspelt place) is left to the fuzzy text step, which finds it by the name. A misspelt word is corrected when it is at least `text.MIN_PHONETIC_WORD` letters long and a single span; two typos in one place name ("Bad Oeinhusen") are not tried.
 
+139. **Suggestions** (`/search/suggest`, IT17): not measured on `de` or with the profilers (on `de_du` warm 5-50 ms, cold 1.5 s in the `places` step, as item 138); a short common prefix reads every match to order them, 10 600 rows for "sch" on `de_du`. Only the whole name is the prefix: no place and street ("kiel holt"), no abbreviations ("Düsseldorf Hb" does not reach "Düsseldorf Hauptbahnhof"), no word inside a name. Category terms are suggested as the phrase mode reads them, so "haupt" offers "Hauptstraße" as a category (item 57).
+
 ## Web and operations
 
 113. **IT8, evaluating the load figures**: once the server has logged four weeks (`DESIGN.md` "Request log and load figures"), the monthly files in `data/stats/` (`load-YYYY-MM.csv`, written by the app) against the server invoice -- requests per day by kind, cache hit rate, 95th percentile durations, CPU, RAM, disk, and the cost per 1000 requests -- as the basis for the package prices. Needs `monthly_cost_eur` set in the server's `options.yaml`. *"Monthly figures over at least 4 weeks."*
